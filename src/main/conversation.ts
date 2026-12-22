@@ -12,6 +12,12 @@ const REPLAY_CHARACTERS = 12_000
 
 type Options = { url: string; key: string; voice: string | null; emit: (event: AppEvent) => void }
 
+/** Other people get the answers. The owner's own voice is only answered when it is the one source. */
+function destination(source: Source, settings: Settings): 'off' | 'answers' | 'transcript' {
+  if (!settings[source]) return 'off'
+  return settings.mode === 'answer' && (source === 'system' || !settings.system) ? 'answers' : 'transcript'
+}
+
 /** Decides where each sound goes, and keeps everything said so far. */
 export class Conversation {
   private options: Options
@@ -48,10 +54,13 @@ export class Conversation {
   }
 
   setSettings(settings: Settings): void {
-    for (const source of SOURCES) this.finishTurn(source)
+    for (const source of SOURCES) {
+      // Anyone whose sound still goes to the same place keeps talking undisturbed.
+      if (destination(source, settings) !== destination(source, this.settings)) this.finishTurn(source)
+    }
     this.settings = settings
     for (const source of SOURCES) {
-      if (settings[source] && !this.isAnswered(source)) this.transcripts[source] ??= this.openTranscript(source)
+      if (destination(source, settings) === 'transcript') this.transcripts[source] ??= this.openTranscript(source)
     }
     this.answers.updateInstructions()
   }
@@ -76,9 +85,8 @@ export class Conversation {
     for (const source of SOURCES) this.transcripts[source]?.close()
   }
 
-  /** Other people get the answers. The owner's own voice is only answered when it is the one source. */
   private isAnswered(source: Source): boolean {
-    return this.settings.mode === 'answer' && (source === 'system' || !this.settings.system)
+    return destination(source, this.settings) === 'answers'
   }
 
   private target(source: Source): AnswerSession | TranscriptStream {

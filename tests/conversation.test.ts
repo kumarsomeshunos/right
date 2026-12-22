@@ -118,6 +118,16 @@ test('switching mode mid-sentence sends the sentence where it began', async (t) 
   assert.deepEqual(app.refused(), [])
 })
 
+test('switching the microphone on does not cut off the other person', async (t) => {
+  const app = await open(t, { system: true })
+  for (const frame of speech(600)) app.conversation.hear('system', frame)
+  await app.set({ system: true, microphone: true })
+  assert.equal(app.answers().sent('input_audio_buffer.commit').length, 0)
+  app.say('system')
+  await until(() => app.texts().includes('answer: Answer 1'), 'an answer')
+  assert.equal(app.answers().sent('input_audio_buffer.commit').length, 1)
+})
+
 test('a click asks nothing', async (t) => {
   const app = await open(t, { system: true })
   app.say('system', 100)

@@ -18,7 +18,7 @@ _Auto-filled by the AI from the Project Description on the first session. The AI
 - **Type:** Desktop app, for macOS and Windows
 - **Purpose:** Answer from what the user hears, says, sees and has on file, in a window hidden from screen sharing.
 - **Target Users:** Not confirmed (v1 was for the owner only)
-- **Stage:** Step 1 of the build plan works with a real key on macOS. Windows and real calls come next
+- **Stage:** Step 1 of the build plan works with a real key on macOS. macOS testing continues, Windows comes later
 
 ---
 
@@ -167,11 +167,11 @@ Checked against OpenAI's docs on 2026-12-22.
 
 Each step ends with something the owner can use and check.
 
-1. **Live answers: built, works with a real key on macOS.** Hidden window, system audio and microphone switches, the app spotting the pause itself, streamed answers, typing, Listen-only mode. Check it on Windows before step 2.
+1. **Live answers: built, works with a real key on macOS.** Hidden window, system audio and microphone switches, the app spotting the pause itself, streamed answers, typing, Listen-only mode.
 2. **Sessions.** Session list, everything saved, reopen, export.
 3. **Context.** Call context, global memory, session memory, folders.
 4. **Screenshots and settings.** Automatic and dropped screenshots, every behaviour configurable.
-5. **Installers.** A Mac app and a Windows app.
+5. **Windows, then installers.** The owner chose on 2026-12-22 to finish on macOS first. Until then hiding and system audio on Windows are unproven, so nothing should be built that only works on a Mac.
 
 ### Not decided yet
 
@@ -259,7 +259,9 @@ Run in the real app against the fake server, with recorded questions played quie
 
 The owner then ran it with their real key and confirmed it works. They did not say which parts they tried.
 
-**Not confirmed:** the microphone, answer times in real use, real calls, and Windows.
+The microphone alone, both sources together, Listen only, and switching from Listen only to Answer were then checked in the real app, with a recording standing in for the microphone. This found one bug, now fixed: switching the microphone on cut off the person speaking on the call.
+
+**Not confirmed:** a real microphone, answer times in real use, real calls, and Windows.
 
 ### Hidden window check, 2026-12-22, macOS 27.2.1
 
@@ -350,3 +352,4 @@ _Updated every session with a one-line summary of what changed._
 | 2026-12-22 | Built a small Electron test app. The hidden window and system audio both work on this Mac. First real speed numbers: 483 ms at best, 1,098 ms with v1's setup. Added two decisions: English and Hindi (Hindi written in English letters), and answers that sound like the user. |
 | 2026-12-22 | Stack approved: Electron, TypeScript, React and SQLite. SQLite comes with Electron, so it needs no package. Proposed a five-step build plan. |
 | 2026-12-22 | Built step 1: hidden window, system audio and microphone switches, own pause detection, live answers, typing and Listen only. 21 tests pass. The owner confirmed it works with a real key on macOS. |
+| 2026-12-22 | macOS comes first, Windows moves to step 5. Tested the microphone and Listen only in the app. Fixed a switch cutting off whoever was speaking. 22 tests pass. |
