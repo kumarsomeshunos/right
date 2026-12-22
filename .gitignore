@@ -12,6 +12,7 @@ build/
 
 # Node
 node_modules/
+out/
 
 # Secrets and signing files
 .env

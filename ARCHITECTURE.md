@@ -18,7 +18,7 @@ _Auto-filled by the AI from the Project Description on the first session. The AI
 - **Type:** Desktop app, for macOS and Windows
 - **Purpose:** Answer from what the user hears, says, sees and has on file, in a window hidden from screen sharing.
 - **Target Users:** Not confirmed (v1 was for the owner only)
-- **Stage:** Design, no code yet
+- **Stage:** Step 1 of the build plan works with a real key on macOS. Windows and real calls come next
 
 ---
 
@@ -40,20 +40,16 @@ It is a reference, not a base. Nothing in it is a decision for v2 until it is re
 
 _Filled in as decisions are made._
 
+Approved by the owner on 2026-12-22, after the test app results.
+
 | Layer | Choice | Version | Notes |
 | ----- | ------ | ------- | ----- |
-| _(not decided)_ | — | — | v1 was native Swift. That does not carry over by default. |
+| App | Electron | 45.8.2 | One codebase for macOS and Windows. Hiding a window and capturing system audio are built in on both. |
+| Language and UI | TypeScript, React | 7.1.2, 19.3.1 | Same language across the whole app. |
+| Storage and search | SQLite, through Electron's own `node:sqlite` | 3.54.1 | Nothing to install. Its text search (FTS5) was tested with English and Hindi on 50,000 rows and answered in under 1 ms. |
+| API key | Electron `safeStorage` | with Electron | Encrypts using the system's own protection on each OS. |
 
-**Proposed on 2026-12-22.** The owner approved Electron for a small test app (`test-app/`). The stack for the real app is not approved yet:
-
-| Layer | Proposal | Why |
-| ----- | -------- | --- |
-| App | Electron (45.8.2 is current) | One codebase for macOS and Windows. Hiding a window and capturing system audio are built in on both. |
-| Language and UI | TypeScript, React | Same language across the whole app. |
-| Storage and search | SQLite with its built-in text search | One local file for sessions, memory and folder search. No server. |
-| API key | Electron `safeStorage` | Encrypts using the system's own protection on each OS. |
-
-Alternatives: **Tauri** makes a smaller app but needs Rust, and system audio relies on third-party plugins or our own native code. **Two native apps** (Swift and C#) give the most control but mean building everything twice.
+Alternatives considered: **Tauri** makes a smaller app but needs Rust, and system audio relies on third-party plugins or our own native code. **Two native apps** (Swift and C#) give the most control but mean building everything twice.
 
 ---
 
@@ -63,7 +59,12 @@ _Tracked as packages are added. Keep in sync with the lockfile._
 
 | Package | Purpose | Added |
 | ------- | ------- | ----- |
-| `electron` 45.8.2 (dev, `test-app/` only) | Test hidden window, system audio and speed before choosing the stack | 2026-12-22 |
+| `electron` 45.8.2 (dev, also in `test-app/`) | Runs the app on macOS and Windows | 2026-12-22 |
+| `typescript` 7.1.2, `@types/react` 19.3.4, `@types/react-dom` 19.3.0 (dev) | Type checks | 2026-12-22 |
+| `react`, `react-dom` 19.3.1 (dev, bundled into the app) | The window's interface | 2026-12-22 |
+| `vite` 8.4.5, `@vitejs/plugin-react` 6.4.0, `electron-vite` 6.0.0 (dev) | Build the app's three parts | 2026-12-22 |
+
+Tests use Node.js's own test runner, and the connection uses the WebSocket built into Electron, so neither needs a package.
 
 ---
 
@@ -79,7 +80,14 @@ right/
 ├── .context/         ← helper scripts (private, not in git)
 ├── docs/
 │   └── diagrams/     ← architecture and user flow diagrams
-├── test-app/         ← small Electron test, not the real app. `npm install`, then `npm start`
+├── src/
+│   ├── main/         ← everything that matters: pause detection, OpenAI, routing, key, window
+│   ├── preload/      ← the only bridge between the window and the main process
+│   ├── renderer/     ← the window, and capturing sound
+│   └── shared/       ← types and audio constants used by all three
+├── tests/            ← tests and a strict fake OpenAI server
+├── scripts/start.js  ← opens the app as its own app, so macOS can ask for permissions
+├── test-app/         ← the first Electron test, not the real app
 └── .gitignore
 ```
 
@@ -125,19 +133,48 @@ Global memory and the call context are loaded at the start of a session and left
 
 ![Settings](docs/diagrams/11-settings.png)
 
-### AI model: proposed, not decided
+### How step 1 works
+
+1. The window captures each source as 20 ms pieces of 24 kHz mono sound and sends them to the main process.
+2. `pauseDetector.ts` drops silence and ends a turn after 300 ms of quiet. Sound is sent to OpenAI while the person is still talking, so nothing waits at the end.
+3. `conversation.ts` decides where each source goes:
+
+| Mode | System audio | Microphone |
+| ---- | ------------ | ---------- |
+| Answer, one source on | answered | answered |
+| Answer, both on | answered | written down as context |
+| Listen only | written down as context | written down as context |
+
+4. `answerSession.ts` asks for one answer at a time. A question that comes in during an answer is answered next, and a running answer is never cancelled.
+5. A dropped connection reconnects by itself and is told what was said before. OpenAI ends every connection after 60 minutes, so this also covers long calls.
+
+Rules to keep:
+- Every window comes from `createHiddenWindow`. Developer tools, the About panel, tooltips (`title`), drop-down lists and right-click menus open separate windows that are not hidden, so the app uses none of them.
+- The key is encrypted with `safeStorage` and never reaches the window.
+- In Answer mode only a new answer scrolls the list, so an answer stays put while the owner reads it aloud.
+
+### AI model: approved with step 1
 
 Checked against OpenAI's docs on 2026-12-22.
 
 | Option | Fit |
 | ------ | --- |
-| Realtime API, `gpt-realtime-2.1-mini` (v1's Listen model) | **Proposed** for Answer mode. Takes audio, text and images, can reply in text only, and lets the app decide when to answer. |
+| Realtime API, `gpt-realtime-2.1-mini` (v1's Listen model) | **Used** in Answer mode. Takes audio, text and images, can reply in text only, and lets the app decide when to answer. |
 | GPT-Live, `gpt-live-1.2` | Built to talk back. It speaks its replies, decides itself when to speak, and hands harder work to a second model. No text-only setting found in the docs. $0.05 per minute plus the second model. |
-| `gpt-live-transcribe` | **Proposed** for the live transcript (it accepts a list of expected languages, so English and Hindi together), and the only live connection in Listen-only mode. It writes down speech as it arrives and does not answer. $0.017 per minute. |
+| `gpt-live-transcribe` | **Used** for the live transcript (it accepts a list of expected languages, so English and Hindi together), and the only live connection in Listen-only mode. It writes down speech as it arrives and does not answer. $0.017 per minute. |
+
+### Build plan
+
+Each step ends with something the owner can use and check.
+
+1. **Live answers: built, works with a real key on macOS.** Hidden window, system audio and microphone switches, the app spotting the pause itself, streamed answers, typing, Listen-only mode. Check it on Windows before step 2.
+2. **Sessions.** Session list, everything saved, reopen, export.
+3. **Context.** Call context, global memory, session memory, folders.
+4. **Screenshots and settings.** Automatic and dropped screenshots, every behaviour configurable.
+5. **Installers.** A Mac app and a Windows app.
 
 ### Not decided yet
 
-- The tech stack (Electron proposed, see Tech Stack).
 - The AI model, as above.
 - With system sound and microphone both on, whose speech gets an answer (proposed: other people's; the user's own voice is context. With only the microphone on, the user gets the answers).
 - When automatic screenshots are taken (proposed: when the screen changes noticeably, not on a timer).
@@ -198,12 +235,31 @@ _Added as services are connected. Include auth mechanism and failure mode._
 
 | Service | Purpose | Auth | Failure Mode |
 | ------- | ------- | ---- | ------------ |
+| OpenAI Realtime API | Answers (`gpt-realtime-2.1-mini`) and transcripts (`gpt-live-transcribe`) | The owner's key, encrypted on their computer | Shows the error, then reconnects by itself, waiting longer each time up to 30 seconds |
 
 ---
 
 ## Testing Strategy
 
 _Filled in as test infrastructure is set up. Capture test framework, coverage expectations, and how to run tests locally and in CI._
+
+- `npm test` runs the logic against a fake OpenAI server that refuses what the real one refuses, such as a second answer request or too little audio.
+- `npm run typecheck` checks types. The build does not.
+- `npm start -- --test-server=ws://127.0.0.1:PORT` runs the app without the real key. `--show-in-captures` turns hiding off, as the control for hiding checks.
+
+### Step 1 check, 2026-12-22, macOS 27.2.1
+
+Run in the real app against the fake server, with recorded questions played quietly by another program:
+
+- Hidden from a ScreenCaptureKit still, a live stream and `screencapture`, and black when shared alone. With hiding switched off, all four showed it.
+- Four recorded questions (English, Hindi, mixed) each came out as exactly one turn.
+- Sound reached the main process in about 35 ms. Right added almost nothing to the wait beyond its 300 ms pause.
+- System audio, typing, a failed connection and the quit button work.
+- Saving, reopening, changing and damaging the key work, checked with a made-up key and a mock Keychain. OpenAI rejected it with a clear message.
+
+The owner then ran it with their real key and confirmed it works. They did not say which parts they tried.
+
+**Not confirmed:** the microphone, answer times in real use, real calls, and Windows.
 
 ### Hidden window check, 2026-12-22, macOS 27.2.1
 
@@ -231,7 +287,19 @@ Not covered: a packaged app, the microphone, and Windows.
 
 ### Speed check
 
-`test-app/speed.js` times the wait from the last spoken sound to the first word of the answer. Checked against a fake server with known delays. **No real result yet**, because it needs the owner's OpenAI key.
+`test-app/speed.js` times the wait from the last spoken sound to the first word of the answer. Checked against a fake server with known delays, then run by the owner against OpenAI on 2026-12-22 with `gpt-realtime-2.1-mini`. One short question, almost no context, five timed runs each after a first one:
+
+| Who decides the question is over | Middle | Range |
+| -------------------------------- | ------ | ----- |
+| The app, at the exact end (fastest possible) | 483 ms | 454 to 719 |
+| OpenAI, after a 200 ms pause | 928 ms | 924 to 952 |
+| OpenAI, after a 500 ms pause (as in v1) | 1,098 ms | 1,081 to 1,181 |
+
+- OpenAI's own pause detection costs more than the pause itself: about 445 ms extra for a 200 ms pause.
+- So the app should spot the pause itself and ask at once, as already proposed. With a 200 to 300 ms pause that should give roughly 700 to 800 ms. **This is an estimate, not a measurement.**
+- With a voice profile loaded and longer questions, single runs took 676 ms (English), 711 ms (Hindi) and 857 ms (mixed). Spoken Hindi and mixed questions were understood, and answers came back in English letters as asked.
+
+Not covered: real call audio, long sessions, screenshots, folder matches, other networks. A short pause can also cut in while someone is still thinking, so the length should be a setting and needs testing with real speech.
 
 ---
 
@@ -245,7 +313,9 @@ _Filled in as deployment takes shape. Hosting target, build pipeline, environmen
 
 _Added as shortcuts are taken. Note the trade-off and when to revisit._
 
-- [ ]
+- [ ] Speech is told apart from noise by loudness only. Loud music or background talk can count as speech. Revisit after real calls.
+- [ ] The pause length (300 ms) is fixed in `pauseDetector.ts`. It becomes a setting in step 4.
+- [ ] The voice profile is read from `.context/my-voice.md`. Global memory replaces it in step 3.
 
 ---
 
@@ -277,4 +347,6 @@ _Updated every session with a one-line summary of what changed._
 | 2026-12-22 | Recorded the owner's seven decisions on audio sources, sessions, memory, export, screenshots, typing and Listen-only mode. Redrew the full set as nine diagrams. |
 | 2026-12-22 | Added call context and configurable settings (now eleven diagrams). Proposed Electron as the stack. Tested window hiding on macOS 27.2.1: hidden from all four capture methods tried. |
 | 2026-12-22 | Added CONTEXT.md, a private file that carries the current state between logins, and the CLAUDE.md rules to read and update it. |
-| 2026-12-22 | Built a small Electron test app. The hidden window and system audio both work on this Mac. The speed test is ready but not run against OpenAI. Added two decisions: English and Hindi (Hindi written in English letters), and answers that sound like the user. |
+| 2026-12-22 | Built a small Electron test app. The hidden window and system audio both work on this Mac. First real speed numbers: 483 ms at best, 1,098 ms with v1's setup. Added two decisions: English and Hindi (Hindi written in English letters), and answers that sound like the user. |
+| 2026-12-22 | Stack approved: Electron, TypeScript, React and SQLite. SQLite comes with Electron, so it needs no package. Proposed a five-step build plan. |
+| 2026-12-22 | Built step 1: hidden window, system audio and microphone switches, own pause detection, live answers, typing and Listen only. 21 tests pass. The owner confirmed it works with a real key on macOS. |
