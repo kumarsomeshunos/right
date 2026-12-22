@@ -1,0 +1,23 @@
+# macOS
+.DS_Store
+
+# Xcode and Swift
+xcuserdata/
+*.xcuserstate
+*.xcresult
+DerivedData/
+build/
+.build/
+.swiftpm/
+
+# Secrets and signing files
+.env
+.env.*
+!.env.example
+*.pem
+*.p8
+*.p12
+*.mobileprovision
+
+# Local assistant settings
+.claude/settings.local.json
