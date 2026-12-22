@@ -1,4 +1,5 @@
 const { app, BrowserWindow, desktopCapturer, ipcMain, screen, session } = require('electron')
+const fs = require('node:fs')
 const path = require('node:path')
 const { measureSpeed } = require('./speed')
 
@@ -81,8 +82,17 @@ async function autoAudio() {
   app.quit()
 }
 
-ipcMain.handle('speed', (event, key) =>
-  measureSpeed(key || process.env.OPENAI_API_KEY, (update) => event.sender.send('speed-progress', update)))
+// The window cannot be captured, so results are also saved to the private notes folder.
+const NOTES_FOLDER = path.join(__dirname, '..', '.context')
+
+ipcMain.handle('speed', async (event, key) => {
+  const lines = [new Date().toISOString()]
+  await measureSpeed(key || process.env.OPENAI_API_KEY, (update) => {
+    lines.push(update)
+    event.sender.send('speed-progress', update)
+  })
+  if (fs.existsSync(NOTES_FOLDER)) fs.writeFileSync(path.join(NOTES_FOLDER, 'speed-results.txt'), lines.join('\n') + '\n')
+})
 
 app.on('window-all-closed', () => app.quit())
 

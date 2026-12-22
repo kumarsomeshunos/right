@@ -10,20 +10,21 @@
   body.hidden { background: #00c800; }
   body.hidden-see-through { background: rgba(0, 60, 255, .92); }
   body.visible { padding: 24px; background: #ff6a00; color: #fff; }
-  body.app { box-sizing: border-box; padding: 20px; border-radius: 14px; background: rgba(24, 24, 28, .92); color: #f2f2f2; overflow: auto; -webkit-app-region: drag; }
+  body.app { box-sizing: border-box; padding: 0 20px 20px; border-radius: 14px; background: rgba(24, 24, 28, .92); color: #f2f2f2; overflow: auto; }
+  header { position: sticky; top: 0; padding: 14px 0; background: #18181c; font-weight: 600; -webkit-app-region: drag; }
   main, #visible { display: none; }
   body.app main, body.visible #visible { display: block; }
   h2 { font-size: 15px; margin: 20px 0 6px; }
   p { margin: 4px 0 8px; color: #c4c4cc; }
-  button, input { font: inherit; padding: 6px 12px; border-radius: 8px; border: 1px solid #666; background: #34343c; color: #fff; -webkit-app-region: no-drag; }
+  button, input { font: inherit; padding: 6px 12px; border-radius: 8px; border: 1px solid #666; background: #34343c; color: #fff; }
   meter { width: 100%; }
-  pre { white-space: pre-wrap; margin: 8px 0 0; }
+  pre { white-space: pre-wrap; margin: 8px 0; user-select: text; }
 </style>
 </head>
 <body>
 <div id="visible"><b>Normal window</b><br>People on the call should see this one.</div>
 <main>
-  <b>Right test</b>
+  <header>Right test (drag here to move)</header>
   <h2>1. Hidden window</h2>
   <p>Share your whole screen in a call. The orange window should show. This one should not.</p>
   <h2>2. System audio</h2>
