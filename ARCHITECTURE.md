@@ -18,7 +18,7 @@ _Auto-filled by the AI from the Project Description on the first session. The AI
 - **Type:** Desktop app, for macOS and Windows
 - **Purpose:** Answer from what the user hears, says, sees and has on file, in a window hidden from screen sharing.
 - **Target Users:** Not confirmed (v1 was for the owner only)
-- **Stage:** Step 1 of the build plan works on macOS and Windows
+- **Stage:** Step 1 of the build plan works on macOS and Windows. Step 2, sessions, works on macOS
 
 ---
 
@@ -154,6 +154,16 @@ Rules to keep:
 - The key is encrypted with `safeStorage` and never reaches the window.
 - In Answer mode only a new answer scrolls the list, so an answer stays put while the owner reads it aloud.
 
+### How step 2 works
+
+- `sessionStore.ts` keeps every session in one SQLite file, `sessions.db`, in the app's own data folder. Each line is saved every time it changes, so a crash loses only words that had not arrived.
+- A session is created by its first line, so opening the app does not add empty ones. It goes by its first question until it is renamed.
+- Opening or starting a session turns both sound sources off, so a call never ends up in the wrong session.
+- A reopened session shows everything, and the last 12,000 characters are sent to the model so it can carry on.
+- Exports are Markdown files in Downloads. They never replace an earlier file.
+- Lines have ids made by the app. OpenAI's ids belong to one connection, so they must not be used for saving.
+- Save panels, `confirm` and `prompt` open windows that are not hidden. Renaming, deleting and errors all stay inside the app's window.
+
 ### AI model: approved with step 1
 
 Checked against OpenAI's docs on 2026-12-22.
@@ -169,26 +179,30 @@ Checked against OpenAI's docs on 2026-12-22.
 Each step ends with something the owner can use and check.
 
 1. **Live answers: built, works with a real key on macOS.** Hidden window, system audio and microphone switches, the app spotting the pause itself, streamed answers, typing, Listen-only mode.
-2. **Sessions.** Session list, everything saved, reopen, export.
+2. **Sessions: built, works on macOS.** Session list, everything saved, reopen, rename, delete, export.
 3. **Context.** Call context, global memory, session memory, folders.
 4. **Screenshots and settings.** Automatic and dropped screenshots, every behaviour configurable.
 5. **Windows, then installers.** The owner chose on 2026-12-22 to finish on macOS first. Step 1 has already passed on Windows, so nothing should be built that only works on a Mac.
 
 ### Not decided yet
 
-- The AI model, as above.
-- With system sound and microphone both on, whose speech gets an answer (proposed: other people's; the user's own voice is context. With only the microphone on, the user gets the answers).
 - When automatic screenshots are taken (proposed: when the screen changes noticeably, not on a timer).
 - Whether folders belong to one session or all (proposed: picked per session).
-- Export format.
-- Whether sessions are stored only on the user's computer (proposed: yes).
-- Windows: hiding the window and capturing system audio are both untested.
 
 ---
 
 ## Data Models
 
 _Added as models are defined. One entry per model with fields, relationships, and invariants._
+
+**`sessions`:** `id`, `name` (empty until renamed), `updated_at`.
+
+**`entries`:** `id`, `session_id`, `at`, `kind` (`them`, `me`, `typed` or `answer`), `text`, `wait_ms` (answers only). One line of a session each.
+
+- `at` is when the line first appeared. It is never the same twice in a session, so it also gives the order, even when text arrives late.
+- Lines without text are never saved.
+- Deleting a session deletes its lines and overwrites their text in the file.
+- `PRAGMA user_version` holds the version of the tables. Raise it when they change.
 
 ---
 
@@ -218,6 +232,7 @@ All of these were set by the owner on 2026-12-22.
 9. **Behaviour is configurable.** Opening the window in the centre, auto-scroll and similar features are settings, never forced.
 10. **Several languages, mainly English and Hindi.** This includes speech that mixes the two. Hindi answers are written in English letters, not Devanagari.
 11. **Answers sound like the user.** First person, in their own way of speaking, using true facts about them. The profile is private and never goes in the repo.
+12. **Sessions stay on the user's computer,** and export as Markdown. The owner approved the step 2 plan on 2026-12-22.
 
 ---
 
@@ -247,6 +262,14 @@ _Filled in as test infrastructure is set up. Capture test framework, coverage ex
 - `npm test` runs the logic against a fake OpenAI server that refuses what the real one refuses, such as a second answer request or too little audio.
 - `npm run typecheck` checks types. The build does not.
 - `npm start -- --test-server=ws://127.0.0.1:PORT` runs the app without the real key. `--show-in-captures` turns hiding off, as the control for hiding checks.
+
+### Step 2 check, 2026-12-22, macOS 27.2.1
+
+Run in the real app against the fake server: force-quit during an answer, reopen, continue an old session, rename, export, delete, and the list without a key. All worked. Sound still reached the main process in about 35 ms with saving on, and the window stayed hidden with the list open.
+
+The owner then tried it and confirmed it works. They did not say which parts they tried.
+
+**Not confirmed:** a very long session, the permission macOS may ask for before the first export to Downloads, and Windows.
 
 ### Step 1 check, 2026-12-22, macOS 27.2.1
 
@@ -331,6 +354,7 @@ _Added as shortcuts are taken. Note the trade-off and when to revisit._
 
 - [ ] Speech is told apart from noise by loudness only. Loud music or background talk can count as speech. Revisit after real calls.
 - [ ] The pause length (300 ms) is fixed in `pauseDetector.ts`. It becomes a setting in step 4.
+- [ ] Saved sessions are not encrypted. Anyone who can use this computer login can read them. Exports are plain text too.
 - [ ] The voice profile is read from `.context/my-voice.md`. Global memory replaces it in step 3.
 
 ---
@@ -368,3 +392,4 @@ _Updated every session with a one-line summary of what changed._
 | 2026-12-22 | Built step 1: hidden window, system audio and microphone switches, own pause detection, live answers, typing and Listen only. 21 tests pass. The owner confirmed it works with a real key on macOS. |
 | 2026-12-22 | macOS comes first, Windows moves to step 5. Tested the microphone and Listen only in the app. Fixed a switch cutting off whoever was speaking. 22 tests pass. |
 | 2026-12-22 | Step 1 passed on Windows. Removed the window's name so share menus skip it, moved to Electron's newer key encryption, and added Windows help for system audio. |
+| 2026-12-22 | Built step 2: sessions are saved as they happen and can be reopened, renamed, exported and deleted. 30 tests pass. The owner confirmed it works on macOS. |

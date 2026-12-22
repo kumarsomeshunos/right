@@ -10,6 +10,11 @@ const api: RightApi = {
   setSettings: (settings) => ipcRenderer.send('set-settings', settings),
   sendAudio: (source, pcm) => ipcRenderer.send('audio', source, pcm),
   ask: (text) => ipcRenderer.invoke('ask', text),
+  listSessions: () => ipcRenderer.invoke('list-sessions'),
+  openSession: (id) => ipcRenderer.invoke('open-session', id),
+  renameSession: (id, name) => ipcRenderer.invoke('rename-session', id, name),
+  deleteSession: (id) => ipcRenderer.invoke('delete-session', id),
+  exportSession: (id) => ipcRenderer.invoke('export-session', id),
   close: () => ipcRenderer.send('close')
 }
 

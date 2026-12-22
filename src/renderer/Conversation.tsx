@@ -1,8 +1,7 @@
 import { type FormEvent, useEffect, useRef, useState } from 'react'
+import { WHO } from '../shared/labels.ts'
 import type { Entry } from '../shared/types.ts'
 import { topEntry } from './topEntry.ts'
-
-const WHO = { them: 'Heard', me: 'You said', typed: 'You typed', answer: 'Answer' }
 
 type Props = { entries: Entry[]; listening: boolean; onError: (message: string) => void }
 

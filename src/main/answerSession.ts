@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import { HeardText } from './heardText.ts'
 import { RealtimeSocket, TRANSCRIBED_INPUT, type ServerEvent } from './realtimeSocket.ts'
 
@@ -19,10 +20,9 @@ export class AnswerSession {
   private options: Options
   private socket: RealtimeSocket
   private heard: HeardText
-  private answering: { askedAt: number; requestId: string; text: string; waitMs: number } | null = null
+  private answering: { id: string; askedAt: number; text: string; waitMs: number } | null = null
   /** When the newest question that came in during an answer ended. It is answered next. */
   private nextAskedAt: number | null = null
-  private requests = 0
 
   constructor(options: Options) {
     this.options = options
@@ -40,6 +40,7 @@ export class AnswerSession {
       onLost: () => {
         this.answering = null
         this.nextAskedAt = null
+        this.heard.finishAll()
         options.onLost()
       },
       onError: options.onError,
@@ -90,9 +91,9 @@ export class AnswerSession {
       this.nextAskedAt = askedAt
       return
     }
-    const requestId = `answer-${++this.requests}`
-    this.answering = { askedAt, requestId, text: '', waitMs: 0 }
-    this.socket.send({ type: 'response.create', event_id: requestId })
+    const id = randomUUID()
+    this.answering = { id, askedAt, text: '', waitMs: 0 }
+    this.socket.send({ type: 'response.create', event_id: id })
   }
 
   private receive(event: ServerEvent): void {
@@ -100,14 +101,14 @@ export class AnswerSession {
     if (!this.answering) return
     if (event.type === 'response.output_text.delta') return this.addWords(event)
     if (event.type === 'response.done') return this.finishAnswer(event.response)
-    if (event.type === 'error' && event.error.event_id === this.answering.requestId) this.answerNext()
+    if (event.type === 'error' && event.error.event_id === this.answering.id) this.answerNext()
   }
 
   private addWords(event: ServerEvent): void {
     const answer = this.answering!
     if (!answer.text) answer.waitMs = Math.round(performance.now() - answer.askedAt)
     answer.text += event.delta
-    this.options.onAnswer({ id: event.response_id, text: answer.text, waitMs: answer.waitMs })
+    this.options.onAnswer({ id: answer.id, text: answer.text, waitMs: answer.waitMs })
   }
 
   private finishAnswer(response: { status: string; status_details?: any }): void {

@@ -21,7 +21,7 @@ export class TranscriptStream {
       key: options.key,
       session: () => ({ type: 'transcription', audio: { input: TRANSCRIBED_INPUT } }),
       onReady: () => {},
-      onLost: () => {},
+      onLost: () => heard.finishAll(),
       onError: options.onError,
       onEvent: (event) => heard.handle(event)
     })

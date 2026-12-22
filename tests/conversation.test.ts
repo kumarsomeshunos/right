@@ -164,3 +164,31 @@ test('a rejected key shows the reason OpenAI gave', async (t) => {
   await until(() => server.connections.length === 2, 'a second try')
   assert.deepEqual(new Set(errors), new Set(['Incorrect API key provided']))
 })
+
+test('two sources never share a line', async (t) => {
+  const app = await open(t, { mode: 'listen', system: true, microphone: true })
+  app.say('system')
+  app.say('microphone')
+  await until(() => app.notes().length === 2, 'two notes')
+  assert.deepEqual(app.texts().sort(), ['me: spoken words 1', 'them: spoken words 1'])
+})
+
+test('a reopened session continues after its old lines', async (t) => {
+  const server = await startFakeOpenAI()
+  const added: Entry[] = []
+  const later = Date.now() + 60_000 // the clock may have been set back since
+  const history: Entry[] = [{ id: 'old', at: later, kind: 'them', text: 'My name is Asha' }]
+  const conversation = new Conversation({
+    url: server.url, key: 'test', voice: null, history,
+    emit: (event) => { if (event.type === 'entry') added.push(event.entry) }
+  })
+  t.after(() => {
+    conversation.close()
+    server.close()
+  })
+  await until(() => conversation.ready, 'connected')
+  conversation.ask('What is my name?')
+  await until(() => added.at(-1)?.text === 'Answer 1', 'an answer')
+  assert.equal(server.connections[0].sent('conversation.item.create')[0].item.content[0].text, 'What was said so far:\nThem: My name is Asha')
+  assert.ok(added.every(({ id, at }) => id !== 'old' && at > later))
+})

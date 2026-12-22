@@ -10,7 +10,7 @@ const LABELS = { them: 'Them', me: 'Me', typed: 'Typed', answer: 'You answered' 
 /** Enough to pick up where a dropped connection left off without slowing the next answer. */
 const REPLAY_CHARACTERS = 12_000
 
-type Options = { url: string; key: string; voice: string | null; emit: (event: AppEvent) => void }
+type Options = { url: string; key: string; voice: string | null; history?: Entry[]; emit: (event: AppEvent) => void }
 
 /** Other people get the answers. The owner's own voice is only answered when it is the one source. */
 function destination(source: Source, settings: Settings): 'off' | 'answers' | 'transcript' {
@@ -22,13 +22,16 @@ function destination(source: Source, settings: Settings): 'off' | 'answers' | 't
 export class Conversation {
   private options: Options
   private settings: Settings = { mode: 'answer', system: false, microphone: false }
-  private entries = new Map<string, Entry>()
+  private entries: Map<string, Entry>
+  private lastAt: number
   private detectors = { system: new PauseDetector(), microphone: new PauseDetector() }
   private transcripts: Partial<Record<Source, TranscriptStream>> = {}
   private answers: AnswerSession
 
   constructor(options: Options) {
     this.options = options
+    this.entries = new Map(options.history?.map((entry) => [entry.id, entry]))
+    this.lastAt = options.history?.at(-1)?.at ?? 0
     options.emit({ type: 'status', status: 'connecting' })
     this.answers = new AnswerSession({
       url: options.url,
@@ -119,7 +122,8 @@ export class Conversation {
     })
   }
 
-  private show(entry: Entry, done: boolean): void {
+  private show(line: Omit<Entry, 'at'>, done: boolean): void {
+    const entry = { ...line, at: this.entries.get(line.id)?.at ?? this.nextAt() }
     if (done && !entry.text) {
       this.entries.delete(entry.id)
       this.options.emit({ type: 'remove', id: entry.id })
@@ -129,9 +133,14 @@ export class Conversation {
     this.options.emit({ type: 'entry', entry })
   }
 
+  private nextAt(): number {
+    this.lastAt = Math.max(Date.now(), this.lastAt + 1)
+    return this.lastAt
+  }
+
   // A new connection knows nothing, so it is told what was said before.
   private replay(): void {
-    const said = [...this.entries.values()].map(({ kind, text }) => `${LABELS[kind]}: ${text}`).join('\n')
+    const said = [...this.entries.values()].filter(({ text }) => text).map(({ kind, text }) => `${LABELS[kind]}: ${text}`).join('\n')
     if (said) this.answers.addNote(`What was said so far:\n${said.slice(-REPLAY_CHARACTERS)}`)
   }
 }
