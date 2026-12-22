@@ -6,6 +6,14 @@ On top of that window it can listen to the audio playing on your Mac (a call, a 
 
 Native SwiftUI/AppKit, no third-party dependencies, no Dock icon, no telemetry.
 
+## Screenshots
+
+| Listen | Screenshot answer | Prompt editor |
+| --- | --- | --- |
+| ![Overlay answering a question it heard](docs/screenshots/listen.png) | ![Overlay answering what is on screen](docs/screenshots/screenshot.png) | ![Prompt editor with presets](docs/screenshots/prompts.png) |
+
+A normal screenshot of the overlay comes back without it, because it is hidden from capture. These images were rendered directly from the app's own view, with demo text on a plain background.
+
 ## Requirements
 
 | What | Version |
