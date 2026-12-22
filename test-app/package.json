@@ -1,0 +1,14 @@
+{
+  "name": "right-test-app",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Small test: hidden window, system audio, speed of first words",
+  "main": "main.js",
+  "scripts": {
+    "start": "node start.js",
+    "speed": "node speed.js"
+  },
+  "devDependencies": {
+    "electron": "45.8.2"
+  }
+}

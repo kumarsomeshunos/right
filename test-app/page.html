@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'unsafe-inline'">
+<title>Right test</title>
+<style>
+  html, body { margin: 0; height: 100%; font: 14px system-ui, sans-serif; }
+  body.normal { background: #ff6a00; }
+  body.hidden { background: #00c800; }
+  body.hidden-see-through { background: rgba(0, 60, 255, .92); }
+  body.visible { padding: 24px; background: #ff6a00; color: #fff; }
+  body.app { box-sizing: border-box; padding: 20px; border-radius: 14px; background: rgba(24, 24, 28, .92); color: #f2f2f2; overflow: auto; -webkit-app-region: drag; }
+  main, #visible { display: none; }
+  body.app main, body.visible #visible { display: block; }
+  h2 { font-size: 15px; margin: 20px 0 6px; }
+  p { margin: 4px 0 8px; color: #c4c4cc; }
+  button, input { font: inherit; padding: 6px 12px; border-radius: 8px; border: 1px solid #666; background: #34343c; color: #fff; -webkit-app-region: no-drag; }
+  meter { width: 100%; }
+  pre { white-space: pre-wrap; margin: 8px 0 0; }
+</style>
+</head>
+<body>
+<div id="visible"><b>Normal window</b><br>People on the call should see this one.</div>
+<main>
+  <b>Right test</b>
+  <h2>1. Hidden window</h2>
+  <p>Share your whole screen in a call. The orange window should show. This one should not.</p>
+  <h2>2. System audio</h2>
+  <p>Play something, then press Listen. The bar should move.</p>
+  <button id="listen">Listen for 10 seconds</button>
+  <meter id="level" min="0" max="0.3"></meter>
+  <pre id="audio-result"></pre>
+  <h2>3. Speed, languages and voice</h2>
+  <p>Takes about a minute and uses a little OpenAI credit. The key is kept in memory only.</p>
+  <input id="key" type="password" placeholder="OpenAI API key" autocomplete="off">
+  <button id="speed">Measure</button>
+  <pre id="speed-result"></pre>
+  <button id="close">Close</button>
+</main>
+<script src="page.js"></script>
+</body>
+</html>
