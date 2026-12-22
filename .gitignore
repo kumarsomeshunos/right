@@ -10,6 +10,9 @@ build/
 .build/
 .swiftpm/
 
+# Node
+node_modules/
+
 # Secrets and signing files
 .env
 .env.*
@@ -18,6 +21,10 @@ build/
 *.p8
 *.p12
 *.mobileprovision
+
+# Private working notes, shared between logins
+CONTEXT.md
+.context/
 
 # Local assistant settings
 .claude/settings.local.json

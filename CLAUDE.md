@@ -13,6 +13,19 @@ This is **v2 of Right**, started from an empty `main`. Read ARCHITECTURE.md firs
 - **v1 is a reference, not a base.** Read it to learn what worked and what broke. Don't copy its code, stack or design into v2 without the owner agreeing to it.
 - **Never commit to, rewrite or delete `mk-i`.** It is the only home of v1.
 
+## Shared Context
+
+This project is worked on from more than one login and Claude account, so nothing important may live only in a chat or in one account's own memory. `CONTEXT.md` holds the current state. It is loaded here automatically:
+
+@CONTEXT.md
+
+- **At the start of a session,** read it and carry on from "Right now". Don't ask the owner to repeat what it already says.
+- **Update it as you work, not only at the end,** because a session can close without warning. Update it after every decision, finished step, new finding or changed next step, and before the last message of any turn that changed something.
+- **Keep it short.** Replace what is out of date, and add one line to its session log. Lasting project facts go in ARCHITECTURE.md.
+- **Save notes there** instead of in your own account's memory.
+- **It is private and ignored by git.** Never commit it, and never put keys, tokens or passwords in it.
+- If the file is missing, as in a fresh clone, create it from ARCHITECTURE.md and the git history.
+
 ## Environment Rules
 
 Standing instructions from the owner. They outrank convenience.
@@ -91,11 +104,12 @@ For multi-step tasks, state a brief plan with verification checks, then execute 
 
 ## Session Workflow
 
-1. Read ARCHITECTURE.md first to ground context.
+1. Read CONTEXT.md and ARCHITECTURE.md first to ground context.
 2. Run Bootstrap checks (Project Description + Project section).
 3. Plan briefly with success criteria, then execute.
 4. Update ARCHITECTURE.md for any relevant change (files, decisions, models, deps, env vars, debt, bugs, scope).
 5. Append a Changelog row.
+6. Update CONTEXT.md.
 
 ## Code Style
 
@@ -159,6 +173,7 @@ For multi-step tasks, state a brief plan with verification checks, then execute 
 - Small, focused commits. One logical change each.
 - Commit messages: imperative mood, explain *why* in the body if non-obvious.
 - Don't commit generated files, build artefacts, or local config.
+- **Push only from the login that has GitHub access.** CONTEXT.md says which one. From any other login, commit locally and note that a push is waiting.
 - **Keep messages short and simple, in the owner's voice.** No "Co-Authored-By" line and nothing that marks the commit as AI-written.
 
 ## Documentation
