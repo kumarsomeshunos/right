@@ -8,12 +8,15 @@ const keyFile = () => path.join(app.getPath('userData'), 'openai-key')
 const PRINTABLE = /^[\x21-\x7e]+$/
 
 /** The key is encrypted by the operating system and never leaves the main process. */
-export function saveKey(key: string): void {
+export async function saveKey(key: string): Promise<void> {
   if (!PRINTABLE.test(key)) throw new Error('That does not look like a key. Copy it again from OpenAI.')
-  if (!safeStorage.isEncryptionAvailable()) throw new Error('This computer cannot encrypt the key, so it was not saved.')
-  writeFileSync(keyFile(), safeStorage.encryptString(key), { mode: 0o600 })
+  if (!(await safeStorage.isAsyncEncryptionAvailable())) throw new Error('This computer cannot encrypt the key, so it was not saved.')
+  writeFileSync(keyFile(), await safeStorage.encryptStringAsync(key), { mode: 0o600 })
 }
 
-export function readKey(): string | null {
-  return existsSync(keyFile()) ? safeStorage.decryptString(readFileSync(keyFile())) : null
+export async function readKey(): Promise<string | null> {
+  if (!existsSync(keyFile())) return null
+  const { result, shouldReEncrypt } = await safeStorage.decryptStringAsync(readFileSync(keyFile()))
+  if (shouldReEncrypt) await saveKey(result)
+  return result
 }

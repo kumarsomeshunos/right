@@ -1,8 +1,9 @@
 import { FRAME_SAMPLES, SAMPLE_RATE } from '../shared/audio.ts'
 import type { Source } from '../shared/types.ts'
 
-const SYSTEM_AUDIO_HELP =
-  'Right cannot hear the system audio. On a Mac, open System Settings, Privacy & Security, Screen & System Audio Recording, turn it on for this app, then reopen Right.'
+const SYSTEM_AUDIO_HELP = navigator.userAgent.includes('Windows')
+  ? 'Right cannot hear the system audio. Check that speakers or headphones are connected, then try again.'
+  : 'Right cannot hear the system audio. Open System Settings, Privacy & Security, Screen & System Audio Recording, turn it on for this app, then reopen Right.'
 
 // Clean sound straight from the computer. The usual call filters would only damage it.
 const UNPROCESSED = { echoCancellation: false, noiseSuppression: false, autoGainControl: false }

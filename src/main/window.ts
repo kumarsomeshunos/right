@@ -10,7 +10,10 @@ export function createHiddenWindow({ showInCaptures }: { showInCaptures: boolean
   const { workArea } = screen.getPrimaryDisplay()
   const devUrl = app.isPackaged ? undefined : process.env.ELECTRON_RENDERER_URL
   const win = new BrowserWindow({
-    ...(isMac && { type: 'panel' }), // floats over full-screen apps and does not take focus from them
+    // Mac: floats over full-screen apps and does not take focus from them.
+    // Windows: a tool window, which share menus and Alt+Tab leave out.
+    type: isMac ? 'panel' : 'toolbar',
+    title: '', // hiding covers the picture only, and share menus skip windows without a name
     x: workArea.x + workArea.width - WIDTH - 24,
     y: workArea.y + 24,
     width: WIDTH,
@@ -35,6 +38,7 @@ export function createHiddenWindow({ showInCaptures }: { showInCaptures: boolean
   win.setContentProtection(!showInCaptures) // before the first show, so it is never captured
   win.setAlwaysOnTop(true, 'screen-saver')
   if (isMac) win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true, skipTransformProcessType: true })
+  win.on('page-title-updated', (event) => event.preventDefault())
   win.once('ready-to-show', () => win.show())
 
   if (devUrl) win.loadURL(devUrl)

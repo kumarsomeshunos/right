@@ -36,9 +36,9 @@ function startConversation(key: string): void {
 }
 
 /** A key that cannot be read, after moving computers for example, must not stop the app from opening. */
-function readSavedKey(): string | null {
+async function readSavedKey(): Promise<string | null> {
   try {
-    return readKey()
+    return await readKey()
   } catch {
     emit({ type: 'error', message: 'The saved key could not be read. Paste it again.' })
     return null
@@ -51,9 +51,9 @@ function handleWindowRequests(): void {
     early = null
     missed.forEach(emit)
   })
-  ipcMain.handle('save-key', (_event, key: string) => {
+  ipcMain.handle('save-key', async (_event, key: string) => {
     try {
-      saveKey(key)
+      await saveKey(key)
       startConversation(key)
       return true
     } catch (error) {
@@ -89,7 +89,7 @@ async function start(): Promise<void> {
   allowSystemAudio()
   setMenu()
   handleWindowRequests()
-  const key = testServer ? 'test' : readSavedKey()
+  const key = testServer ? 'test' : await readSavedKey()
   if (key) startConversation(key)
   else emit({ type: 'status', status: 'no-key' })
   win = createHiddenWindow({ showInCaptures })

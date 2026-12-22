@@ -18,7 +18,7 @@ _Auto-filled by the AI from the Project Description on the first session. The AI
 - **Type:** Desktop app, for macOS and Windows
 - **Purpose:** Answer from what the user hears, says, sees and has on file, in a window hidden from screen sharing.
 - **Target Users:** Not confirmed (v1 was for the owner only)
-- **Stage:** Step 1 of the build plan works with a real key on macOS. macOS testing continues, Windows comes later
+- **Stage:** Step 1 of the build plan works on macOS and Windows
 
 ---
 
@@ -149,6 +149,7 @@ Global memory and the call context are loaded at the start of a session and left
 5. A dropped connection reconnects by itself and is told what was said before. OpenAI ends every connection after 60 minutes, so this also covers long calls.
 
 Rules to keep:
+- Hiding covers a window's picture, not its name, so windows must have no name.
 - Every window comes from `createHiddenWindow`. Developer tools, the About panel, tooltips (`title`), drop-down lists and right-click menus open separate windows that are not hidden, so the app uses none of them.
 - The key is encrypted with `safeStorage` and never reaches the window.
 - In Answer mode only a new answer scrolls the list, so an answer stays put while the owner reads it aloud.
@@ -171,7 +172,7 @@ Each step ends with something the owner can use and check.
 2. **Sessions.** Session list, everything saved, reopen, export.
 3. **Context.** Call context, global memory, session memory, folders.
 4. **Screenshots and settings.** Automatic and dropped screenshots, every behaviour configurable.
-5. **Windows, then installers.** The owner chose on 2026-12-22 to finish on macOS first. Until then hiding and system audio on Windows are unproven, so nothing should be built that only works on a Mac.
+5. **Windows, then installers.** The owner chose on 2026-12-22 to finish on macOS first. Step 1 has already passed on Windows, so nothing should be built that only works on a Mac.
 
 ### Not decided yet
 
@@ -261,7 +262,20 @@ The owner then ran it with their real key and confirmed it works. They did not s
 
 The microphone alone, both sources together, Listen only, and switching from Listen only to Answer were then checked in the real app, with a recording standing in for the microphone. This found one bug, now fixed: switching the microphone on cut off the person speaking on the call.
 
-**Not confirmed:** a real microphone, answer times in real use, real calls, and Windows.
+**Not confirmed:** answer times in real use.
+
+### Step 1 check, 2026-12-22, Windows 11 26H2
+
+Run on the owner's PC by Claude and the owner, on commit `389777b`:
+
+- The window was hidden from a GDI screenshot, Electron's own still capture and a 5 second recording. With hiding switched off, all three showed it. The owner also checked a Win+Shift+R recording.
+- No taskbar button, and not listed in Alt+Tab.
+- All 22 tests pass. Saving and reloading the key works.
+- The owner reports that system audio, the microphone, both sources, Listen only, typing, copy and paste, and a real call with the whole screen shared all work. The call app was not named.
+
+**Found:** Right's name was offered in the list of windows to share. Changed afterwards: the window has no name, and on Windows it is a tool window. **This change has not been checked on Windows yet.**
+
+**Not confirmed:** Win+Tab, and answer times.
 
 ### Hidden window check, 2026-12-22, macOS 27.2.1
 
@@ -353,3 +367,4 @@ _Updated every session with a one-line summary of what changed._
 | 2026-12-22 | Stack approved: Electron, TypeScript, React and SQLite. SQLite comes with Electron, so it needs no package. Proposed a five-step build plan. |
 | 2026-12-22 | Built step 1: hidden window, system audio and microphone switches, own pause detection, live answers, typing and Listen only. 21 tests pass. The owner confirmed it works with a real key on macOS. |
 | 2026-12-22 | macOS comes first, Windows moves to step 5. Tested the microphone and Listen only in the app. Fixed a switch cutting off whoever was speaking. 22 tests pass. |
+| 2026-12-22 | Step 1 passed on Windows. Removed the window's name so share menus skip it, moved to Electron's newer key encryption, and added Windows help for system audio. |
