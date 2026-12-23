@@ -2,6 +2,7 @@ const { app, BrowserWindow, desktopCapturer, ipcMain, screen, session } = requir
 const fs = require('node:fs')
 const path = require('node:path')
 const { measureSpeed } = require('./speed')
+const { measureWords } = require('./words')
 
 // `--auto=hide` and `--auto=audio` run without clicks, print JSON lines and quit.
 // `--show-hidden` turns hiding off, to prove the hidden windows really are on screen.
@@ -85,13 +86,15 @@ async function autoAudio() {
 // The window cannot be captured, so results are also saved to the private notes folder.
 const NOTES_FOLDER = path.join(__dirname, '..', '.context')
 
-ipcMain.handle('speed', async (event, key) => {
+const CHECKS = { speed: measureSpeed, words: measureWords }
+
+ipcMain.handle('measure', async (event, name, key) => {
   const lines = [new Date().toISOString()]
-  await measureSpeed(key || process.env.OPENAI_API_KEY, (update) => {
+  await CHECKS[name](key || process.env.OPENAI_API_KEY, (update) => {
     lines.push(update)
-    event.sender.send('speed-progress', update)
+    event.sender.send('measure-progress', update)
   })
-  if (fs.existsSync(NOTES_FOLDER)) fs.writeFileSync(path.join(NOTES_FOLDER, 'speed-results.txt'), lines.join('\n') + '\n')
+  if (fs.existsSync(NOTES_FOLDER)) fs.writeFileSync(path.join(NOTES_FOLDER, `${name}-results.txt`), lines.join('\n') + '\n')
 })
 
 app.on('window-all-closed', () => app.quit())

@@ -69,16 +69,21 @@ $('listen').onclick = async () => {
   }
 }
 
-$('speed').onclick = async () => {
-  $('speed').disabled = true
-  $('speed-result').textContent = 'Starting...\n'
-  try {
-    await window.right.measureSpeed($('key').value.trim())
-  } catch (error) {
-    $('speed-result').textContent += `Failed: ${error.message}`
+const CHECKS = ['speed', 'words']
+const setDisabled = (disabled) => CHECKS.forEach((name) => { $(name).disabled = disabled })
+
+for (const name of CHECKS) {
+  $(name).onclick = async () => {
+    setDisabled(true)
+    $('speed-result').textContent = 'Starting...\n'
+    try {
+      await window.right.measure(name, $('key').value.trim())
+    } catch (error) {
+      $('speed-result').textContent += `Failed: ${error.message}`
+    }
+    $('key').value = ''
+    setDisabled(false)
   }
-  $('key').value = ''
-  $('speed').disabled = false
 }
-window.right.onSpeedProgress((line) => { $('speed-result').textContent += line + '\n' })
+window.right.onProgress((line) => { $('speed-result').textContent += line + '\n' })
 $('close').onclick = () => window.close()
