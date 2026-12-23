@@ -2,12 +2,14 @@ import assert from 'node:assert/strict'
 import test, { type TestContext } from 'node:test'
 import { Conversation } from '../src/main/conversation.ts'
 import { Dictation } from '../src/main/dictation.ts'
+import type { Match } from '../src/main/folders.ts'
 import type { AppEvent, Background, Entry, Settings, Source } from '../src/shared/types.ts'
 import { startFakeOpenAI } from './fakeOpenAI.ts'
 import { silence, speech } from './sounds.ts'
 
 const WAIT_LIMIT_MS = 5_000
 const NOTHING_WRITTEN = () => ({ memory: '', context: '' })
+const NO_FOLDERS = () => []
 
 async function until(condition: () => boolean, what: string): Promise<void> {
   const limit = Date.now() + WAIT_LIMIT_MS
@@ -17,10 +19,10 @@ async function until(condition: () => boolean, what: string): Promise<void> {
   }
 }
 
-async function open(t: TestContext, settings: Partial<Settings>, thinkMs?: number, background: () => Background = NOTHING_WRITTEN) {
+async function open(t: TestContext, settings: Partial<Settings>, thinkMs?: number, background: () => Background = NOTHING_WRITTEN, search: (words: string) => Match[] = NO_FOLDERS) {
   const server = await startFakeOpenAI({ thinkMs })
   const events: AppEvent[] = []
-  const conversation = new Conversation({ url: server.url, key: 'test', background, emit: (event) => events.push(event) })
+  const conversation = new Conversation({ url: server.url, key: 'test', background, search, emit: (event) => events.push(event) })
   t.after(() => {
     conversation.close()
     server.close()
@@ -156,7 +158,7 @@ test('a rejected key shows the reason OpenAI gave', async (t) => {
   const server = await startFakeOpenAI({ rejectKey: true })
   const errors: string[] = []
   const conversation = new Conversation({
-    url: server.url, key: 'wrong', background: NOTHING_WRITTEN,
+    url: server.url, key: 'wrong', background: NOTHING_WRITTEN, search: NO_FOLDERS,
     emit: (event) => { if (event.type === 'error') errors.push(event.message) }
   })
   t.after(() => {
@@ -181,7 +183,7 @@ test('a reopened session continues after its old lines', async (t) => {
   const later = Date.now() + 60_000 // the clock may have been set back since
   const history: Entry[] = [{ id: 'old', at: later, kind: 'them', text: 'My name is Asha' }]
   const conversation = new Conversation({
-    url: server.url, key: 'test', background: NOTHING_WRITTEN, history,
+    url: server.url, key: 'test', background: NOTHING_WRITTEN, search: NO_FOLDERS, history,
     emit: (event) => { if (event.type === 'entry') added.push(event.entry) }
   })
   t.after(() => {
@@ -301,4 +303,40 @@ test('Answer now with nothing heard says so', async (t) => {
   app.conversation.answerNow()
   assert.deepEqual(app.errors(), [{ type: 'error', message: 'Nothing has been heard yet.' }])
   assert.equal(app.answers().sent('response.create').length, 0)
+})
+
+test('a typed question brings what the folders have on it, once per connection', async (t) => {
+  const search = (words: string) => (words.includes('budget') ? [{ file: 'garden/budget.md', text: 'The budget is 400.' }] : [])
+  const app = await open(t, {}, 50, NOTHING_WRITTEN, search)
+  app.conversation.ask('What is the budget?')
+  await until(() => app.texts().includes('answer: Answer 1'), 'an answer')
+  app.conversation.ask('Is that budget final?')
+  await until(() => app.texts().includes('answer: Answer 2'), 'the second answer')
+  const match = 'From my files, garden/budget.md:\nThe budget is 400.'
+  assert.deepEqual(app.notes(), [match, 'Typed: What is the budget?', 'Typed: Is that budget final?'])
+  assert.ok(!app.texts().some((text) => text.includes('400')), 'the window does not show them')
+
+  app.answers().drop()
+  await until(() => !app.conversation.ready, 'the drop')
+  await until(() => app.conversation.ready, 'reconnected')
+  app.conversation.ask('And the budget now?')
+  await until(() => app.answers().sent('response.create').length === 1, 'the third question')
+  assert.equal(app.notes().filter((note) => note === match).length, 2)
+  assert.deepEqual(app.refused(), [])
+})
+
+test('Answer now in Listen only looks up what was said since the last answer', async (t) => {
+  const searched: string[] = []
+  const search = (words: string) => {
+    searched.push(words)
+    return [{ file: 'garden/budget.md', text: 'The budget is 400.' }]
+  }
+  const app = await open(t, { mode: 'listen', system: true }, 50, NOTHING_WRITTEN, search)
+  app.say('system')
+  app.conversation.answerNow()
+  await until(() => app.texts().includes('answer: Answer 1'), 'an answer')
+  app.say('system')
+  app.conversation.answerNow()
+  await until(() => app.texts().includes('answer: Answer 2'), 'the second answer')
+  assert.deepEqual(searched, ['spoken words 1', 'spoken words 2'])
 })

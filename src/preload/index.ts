@@ -1,4 +1,4 @@
-import { contextBridge, ipcRenderer } from 'electron'
+import { contextBridge, ipcRenderer, webUtils } from 'electron'
 import type { RightApi } from '../shared/types.ts'
 
 const api: RightApi = {
@@ -12,6 +12,9 @@ const api: RightApi = {
   ask: (text) => ipcRenderer.invoke('ask', text),
   answerNow: () => ipcRenderer.send('answer-now'),
   saveContext: (context) => ipcRenderer.send('save-context', context),
+  pathOf: (file) => webUtils.getPathForFile(file),
+  addFolder: (path) => ipcRenderer.invoke('add-folder', path),
+  removeFolder: (path) => ipcRenderer.send('remove-folder', path),
   readMemory: () => ipcRenderer.invoke('read-memory'),
   saveMemory: (memory) => ipcRenderer.send('save-memory', memory),
   readPause: () => ipcRenderer.invoke('read-pause'),

@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState } from 'react'
-import type { AppEvent, Entry, Settings, Sound, Source, Status } from '../shared/types.ts'
+import { type DragEvent, useEffect, useRef, useState } from 'react'
+import type { AppEvent, Entry, Folder, Settings, Sound, Source, Status } from '../shared/types.ts'
 import { CallContext, type DictationState } from './CallContext.tsx'
 import { startCapture } from './capture.ts'
 import { Conversation } from './Conversation.tsx'
@@ -21,6 +21,7 @@ export function App() {
   const [view, setView] = useState<'conversation' | 'sessions' | 'settings'>('conversation')
   const [sessionId, setSessionId] = useState('')
   const [context, setContext] = useState('')
+  const [folders, setFolders] = useState<Folder[]>([])
   const [dictation, setDictation] = useState<DictationState>('off')
   const [settings, setSettings] = useState<Settings>({ mode: 'answer', system: false, microphone: false })
   const stops = useRef<Partial<Record<Sound, () => void>>>({})
@@ -34,6 +35,7 @@ export function App() {
       if (event.type === 'entry') setEntries((old) => upsert(old, event.entry))
       if (event.type === 'remove') setEntries((old) => old.filter(({ id }) => id !== event.id))
       if (event.type === 'context') setContext(event.context)
+      if (event.type === 'folders') setFolders(event.folders)
       // Dictation may have been stopped while this was on its way.
       if (event.type === 'dictation') setDictation((old) => (old === 'off' ? 'off' : event.ready ? 'listening' : 'starting'))
       if (event.type === 'session') {
@@ -44,6 +46,7 @@ export function App() {
         setDictation('off')
         setSessionId(event.id)
         setContext(event.context)
+        setFolders([]) // the ones it has follow in an event of their own
         setEntries(event.entries)
       }
     })
@@ -109,7 +112,7 @@ export function App() {
     window.right.saveContext(text)
   }
 
-  const isEmpty = entries.length === 0 && !context
+  const isEmpty = entries.length === 0 && !context && folders.length === 0
   const switchView = (next: 'sessions' | 'settings') => {
     if (dictation !== 'off') stopDictating()
     setView(view === next ? 'conversation' : next)
@@ -120,6 +123,24 @@ export function App() {
     setView('conversation')
   }
 
+  const addFolder = (path: string) => {
+    setError('')
+    return window.right.addFolder(path)
+  }
+
+  /** Without this, the window would open a dropped file in place of the app. */
+  const allowDrop = (event: DragEvent) => {
+    if (event.dataTransfer.types.includes('Files')) event.preventDefault()
+  }
+
+  const dropFolders = async (event: DragEvent) => {
+    if (!event.dataTransfer.types.includes('Files')) return
+    event.preventDefault()
+    const paths = [...event.dataTransfer.files].map((file) => window.right.pathOf(file))
+    showConversation()
+    for (const path of paths) await window.right.addFolder(path)
+  }
+
   const openSession = (id?: string) => {
     // Staying in the same session, or going from one empty session to another, must not turn the sound off.
     const alreadyThere = id ? id === sessionId : isEmpty
@@ -128,7 +149,7 @@ export function App() {
   }
 
   return (
-    <main>
+    <main onDragOver={allowDrop} onDrop={dropFolders}>
       <header>
         <span className={`dot ${status}`} />
         <span className="name">Right</span>
@@ -154,7 +175,8 @@ export function App() {
               <Toggle label="Listen only" on={settings.mode === 'listen'} onClick={() => setSettings({ ...settings, mode: 'listen' })} />
             </span>
           </nav>
-          <CallContext key={sessionId} text={context} onChange={changeContext} dictation={dictation} onDictate={toggleDictation} />
+          <CallContext key={sessionId} text={context} onChange={changeContext} dictation={dictation} onDictate={toggleDictation}
+            folders={folders} onAddFolder={addFolder} />
           <Conversation entries={entries} listening={settings.mode === 'listen'} ready={status === 'ready'} onError={setError} />
         </>
       )}

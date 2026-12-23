@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import type { AppEvent, Background, Entry, Settings, Source } from '../shared/types.ts'
 import { AnswerSession } from './answerSession.ts'
+import type { Match } from './folders.ts'
 import { buildInstructions } from './instructions.ts'
 import { PauseDetector } from './pauseDetector.ts'
 import { TranscriptStream } from './transcriptStream.ts'
@@ -9,8 +10,18 @@ const SOURCES: Source[] = ['system', 'microphone']
 const LABELS = { them: 'Them', me: 'Me', typed: 'Typed', answer: 'You answered' }
 /** Enough to pick up where a dropped connection left off without slowing the next answer. */
 const REPLAY_CHARACTERS = 12_000
+/** How much of what was said since the last answer is searched for in the folders. */
+const SEARCHED_CHARACTERS = 500
 
-type Options = { url: string; key: string; background: () => Background; history?: Entry[]; emit: (event: AppEvent) => void }
+type Options = {
+  url: string
+  key: string
+  background: () => Background
+  /** Looks for words in the session's folders. */
+  search: (words: string) => Match[]
+  history?: Entry[]
+  emit: (event: AppEvent) => void
+}
 
 /** Other people get the answers. The owner's own voice is only answered when it is the one source. */
 function destination(source: Source, settings: Settings): 'off' | 'answers' | 'transcript' {
@@ -30,6 +41,8 @@ export class Conversation {
   private askedEarlyAt: number | null = null
   private detectors = { system: new PauseDetector(), microphone: new PauseDetector() }
   private transcripts: Partial<Record<Source, TranscriptStream>> = {}
+  /** What the open connection was already told from the folders. */
+  private knownMatches = new Set<string>()
   private answers: AnswerSession
 
   constructor(options: Options) {
@@ -42,6 +55,7 @@ export class Conversation {
       key: options.key,
       instructions: () => buildInstructions(this.settings, options.background()),
       onReady: () => {
+        this.knownMatches.clear()
         this.replay()
         options.emit({ type: 'status', status: 'ready' })
       },
@@ -93,6 +107,7 @@ export class Conversation {
     if (!this.ready) return false
     this.show({ id: randomUUID(), kind: 'typed', text }, true)
     this.useNewBackground()
+    this.addMatches(text)
     this.answers.answerText(`${LABELS.typed}: ${text}`, performance.now())
     return true
   }
@@ -137,7 +152,23 @@ export class Conversation {
       return this.options.emit({ type: 'error', message: 'Nothing has been heard yet.' })
     }
     this.useNewBackground()
+    this.addMatches(this.saidSinceAnswer())
     this.answers.answerSoFar(askedAt)
+  }
+
+  /** Tells OpenAI what the folders have on this, once per connection. */
+  private addMatches(words: string): void {
+    const notes = this.options.search(words).map(({ file, text }) => `From my files, ${file}:\n${text}`)
+    for (const note of notes.filter((note) => !this.knownMatches.has(note))) {
+      this.knownMatches.add(note)
+      this.answers.addText(note)
+    }
+  }
+
+  private saidSinceAnswer(): string {
+    const all = [...this.entries.values()]
+    const last = all.findLastIndex(({ kind }) => kind === 'answer')
+    return all.slice(last + 1).map(({ text }) => text).join(' ').slice(-SEARCHED_CHARACTERS)
   }
 
   private useNewBackground(): void {

@@ -18,7 +18,7 @@ _Auto-filled by the AI from the Project Description on the first session. The AI
 - **Type:** Desktop app, for macOS and Windows
 - **Purpose:** Answer from what the user hears, says, sees and has on file, in a window hidden from screen sharing.
 - **Target Users:** Not confirmed (v1 was for the owner only)
-- **Stage:** Step 1 of the build plan works on macOS and Windows. Step 2, sessions, and the first part of step 3, call context and global memory, work on macOS
+- **Stage:** Step 1 of the build plan works on macOS and Windows. Step 2, sessions, and the first part of step 3, call context and global memory, work on macOS. Folders are being built: typed questions and Answer now in Listen only use them, spoken questions in Answer mode do not yet
 
 ---
 
@@ -179,6 +179,14 @@ Rules to keep:
 - With no open turn it answers from the conversation so far. A second click during an answer that already covers everything does nothing.
 - In Listen only, the answer stays in place until five more lines have come in, then the window follows the newest line again.
 
+**Folders** belong to one session. They are dropped on the window or added by pasting a path, because a folder picker would be visible in a screen share.
+
+- `folders.ts` reads them when the session opens and keeps the text in an SQLite search table in memory. `sessions.db` only holds the paths. A file changed during a session is read again the next time that session opens.
+- Only plain text (UTF-8) up to 1 MB per file. PDF and Word files are skipped and counted in the window. Hidden files, `node_modules`, links, and key files (`.pem`, `.key`, `.p12`, `.pfx`) are never read, because what is found is sent to OpenAI. A folder is read up to 2,000 files or 20 million characters.
+- A question is searched by its words, without common English and Hindi ones. At most three pieces of 1,000 characters are added just before the question, and never twice on one connection.
+- Removing a folder stops it from being searched. Pieces already sent stay in that connection's conversation.
+- **Not connected yet: spoken questions in Answer mode.** Their words only arrive after the question was sent. The plan is a second live transcript, only when a session has folders, at about $0.017 a minute. OpenAI's docs do not say how far such a transcript lags behind, so `test-app/words.js` measures it first.
+
 ### AI model: approved with step 1
 
 Checked against OpenAI's docs on 2026-12-22.
@@ -195,14 +203,14 @@ Each step ends with something the owner can use and check.
 
 1. **Live answers: built, works with a real key on macOS.** Hidden window, system audio and microphone switches, the app spotting the pause itself, streamed answers, typing, Listen-only mode.
 2. **Sessions: built, works on macOS.** Session list, everything saved, reopen, rename, delete, export.
-3. **Context.** In three parts: call context and global memory (**done on macOS**), then folders, then session memory.
+3. **Context.** In three parts: call context and global memory (**done on macOS**), then folders (**in progress**), then session memory.
 4. **Screenshots and settings.** Automatic and dropped screenshots, every behaviour configurable.
 5. **Windows, then installers.** The owner chose on 2026-12-22 to finish on macOS first. Step 1 has already passed on Windows, so nothing should be built that only works on a Mac.
 
 ### Not decided yet
 
 - When automatic screenshots are taken (proposed: when the screen changes noticeably, not on a timer).
-- Whether folders belong to one session or all (proposed: picked per session).
+- How spoken questions in Answer mode get matches from folders, waiting for the owner to run the words check.
 
 ---
 
@@ -215,9 +223,11 @@ _Added as models are defined. One entry per model with fields, relationships, an
 **`entries`:** `id`, `session_id`, `at`, `kind` (`them`, `me`, `typed` or `answer`), `text`, `wait_ms` (answers only). One line of a session each.
 
 - `at` is when the line first appeared. It is never the same twice in a session, so it also gives the order, even when text arrives late.
-- Lines without text are never saved. A session without lines or a call context is not listed.
+- Lines without text are never saved. A session without a name, lines, call context or folders is not listed.
 - Deleting a session deletes its lines and overwrites their text in the file.
-- `PRAGMA user_version` holds the version of the tables, now 3. To change them, add a step to `STEPS` in `sessionStore.ts`. Never edit an old step.
+- `PRAGMA user_version` holds the version of the tables, now 4. To change them, add a step to `STEPS` in `sessionStore.ts`. Never edit an old step.
+
+**`folders`:** `session_id` and `path`, in the order they were added. Deleted with their session. The files' text is never stored.
 
 **`memory`:** one row with `text`, the global memory. No row until the owner writes one, and an emptied memory stays empty.
 
@@ -254,6 +264,7 @@ All of these were set by the owner on 2026-12-22.
 12. **Sessions stay on the user's computer,** and export as Markdown. The owner approved the step 2 plan on 2026-12-22.
 13. **The user controls how long a pause ends a question.** The owner asked for this on 2026-12-22, because people who stop to think were answered halfway. Every extra second is added to the wait, so the shortest pause stays the default.
 14. **Answer now is always on the main screen.** The owner asked for this on 2026-12-22, so a long pause can be cut short when the question is clearly over.
+15. **Folders belong to one session,** so one call's files never end up in another. The owner approved this on 2026-12-23, with text files first and no new package.
 
 ---
 
@@ -283,6 +294,12 @@ _Filled in as test infrastructure is set up. Capture test framework, coverage ex
 - `npm test` runs the logic against a fake OpenAI server that refuses what the real one refuses, such as a second answer request or too little audio.
 - `npm run typecheck` checks types. The build does not.
 - `npm start -- --test-server=ws://127.0.0.1:PORT` runs the app without the real key. `--show-in-captures` turns hiding off, as the control for hiding checks.
+
+### Folders check so far, 2026-12-23, macOS 27.2.1
+
+Run in the real app against the fake server: a pasted path in quotes, a wrong path, a dropped folder, a dropped file, a typed question that matched, one that did not, a new session (gets nothing from the old one's folders), a force-quit, reopening and removing. The file text was not in `sessions.db`. A made-up folder of 1,900 files and 17 million characters was read in 1 second, never held up the main process for more than 21 ms, and a search took about 10 ms. The window stayed hidden, and system audio, the pause and Answer now still work.
+
+**Not covered:** the real model, spoken questions in Answer mode, folders macOS protects such as Documents and Desktop, and Windows.
 
 ### Step 3 check, call context and memory, 2026-12-22, macOS 27.2.1
 
@@ -389,11 +406,21 @@ _Added as shortcuts are taken. Note the trade-off and when to revisit._
 
 ---
 
+## Known Limits
+
+- [ ] Folder search matches words, not meaning. A Hindi question does not find an English file unless they share a word written the same way.
+
+---
+
 ## Known Bugs
 
 _Added as bugs are discovered. Move items to the changelog when fixed._
 
-- [ ]
+Reported by the owner on 2026-12-23, on macOS. Not looked into yet.
+
+- [ ] Dropping a folder on the window does nothing. Our check passed with a drop simulated inside the app, so it did not prove that a real drag from Finder works. Pasting a path is the way around it for now.
+- [ ] Clicking on Right takes the focus away from the window the owner was using. That must not happen.
+- [ ] Dropping a screenshot on the window does nothing. This is not built yet and belongs to step 4.
 
 ---
 
@@ -425,3 +452,4 @@ _Updated every session with a one-line summary of what changed._
 | 2026-12-22 | Built step 2: sessions are saved as they happen and can be reopened, renamed, exported and deleted. 30 tests pass. The owner confirmed it works on macOS. |
 | 2026-12-22 | Built the first part of step 3: call context, typed or dictated, and a global memory in Settings. Added a setting for the pause that ends a question, and an Answer now button that skips it. 45 tests pass. |
 | 2026-12-23 | The owner tried call context, global memory, the pause setting and Answer now on macOS and confirmed they work. |
+| 2026-12-23 | Built the first half of folders: adding, reading and searching them, used by typed questions and by Answer now in Listen only. The owner found that a real folder drop does not work and that clicking Right takes the focus; both are in the backlog. Added a check to the test app that times how fast speech is written down. 60 tests pass. |

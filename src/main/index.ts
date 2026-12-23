@@ -7,6 +7,7 @@ import { type AppEvent, LONGEST_NOTE, type Settings, type Sound } from '../share
 import { Conversation } from './conversation.ts'
 import { Dictation } from './dictation.ts'
 import { writeExport } from './exportSession.ts'
+import { findFolder, Folders } from './folders.ts'
 import { readKey, saveKey } from './keyStore.ts'
 import { SessionStore } from './sessionStore.ts'
 import { createHiddenWindow } from './window.ts'
@@ -22,6 +23,7 @@ let store: SessionStore
 let key: string | null = null
 let sessionId = randomUUID() as string
 let conversation: Conversation | null = null
+let folders: Folders | null = null
 let settings: Settings = { mode: 'answer', system: false, microphone: false }
 /** Writes into the session it was started in, even after another one is opened. */
 let dictation: Dictation | null = null
@@ -52,6 +54,7 @@ function startConversation(): void {
   conversation = new Conversation({
     url: testServer || OPENAI_URL, key, history: store.entries(id),
     background: () => ({ memory: readMemory(), context: store.context(id) }),
+    search: (words) => folders?.search(words) ?? [],
     emit: (event) => {
       emit(event)
       trySaving(() => {
@@ -82,7 +85,35 @@ function openSession(id: string): void {
   settings = { ...settings, system: false, microphone: false }
   sessionId = id
   emit({ type: 'session', id, context: store.context(id), entries: store.entries(id) })
+  readFolders(id)
   startConversation()
+}
+
+/** Reads them again each time a session opens, so changed files are never out of date. */
+function readFolders(id: string): void {
+  folders?.close()
+  const opened = new Folders((list) => emit({ type: 'folders', folders: list }))
+  folders = opened
+  for (const folder of store.folders(id)) opened.add(folder).catch(report)
+}
+
+async function addFolder(pasted: string): Promise<boolean> {
+  const id = sessionId
+  try {
+    const folder = await findFolder(pasted)
+    if (id !== sessionId) return false // another session was opened meanwhile
+    trySaving(() => store.addFolder(id, folder))
+    folders?.add(folder).catch(report)
+    return true
+  } catch (error) {
+    report(error)
+    return false
+  }
+}
+
+function removeFolder(folder: string): void {
+  trySaving(() => store.removeFolder(sessionId, folder))
+  folders?.remove(folder)
 }
 
 function deleteSession(id: string): void {
@@ -186,6 +217,8 @@ function handleWindowRequests(): void {
     else conversation?.hear(sound, pcm)
   })
   ipcMain.on('save-context', (_event, context: string) => saveNote((text) => store.saveContext(sessionId, text), context))
+  ipcMain.handle('add-folder', (_event, pasted: string) => addFolder(pasted))
+  ipcMain.on('remove-folder', (_event, folder: string) => removeFolder(folder))
   ipcMain.handle('read-memory', () => readMemory())
   ipcMain.on('save-memory', (_event, memory: string) => saveNote((text) => store.saveMemory(text), memory))
   ipcMain.handle('read-pause', () => store.pauseMs() ?? DEFAULT_PAUSE_MS)

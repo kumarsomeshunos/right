@@ -25,6 +25,15 @@ export type Background = { memory: string; context: string }
 /** The most characters the memory or a call context can hold. Our own limit: longer notes make answers slower. */
 export const LONGEST_NOTE = 8_000
 
+/** One the owner added to a session. Files that are not plain text are skipped. */
+export type Folder = {
+  path: string
+  /** Partial means it holds more than Right reads. Missing means it could not be opened. */
+  state: 'reading' | 'ready' | 'partial' | 'missing'
+  files: number
+  skipped: number
+}
+
 export type SessionInfo = { id: string; name: string; updatedAt: number }
 
 export type Status = 'no-key' | 'connecting' | 'ready'
@@ -35,6 +44,8 @@ export type AppEvent =
   | { type: 'remove'; id: string }
   /** Another session is open now. Sound is off until the owner turns it on again. */
   | { type: 'session'; id: string; context: string; entries: Entry[] }
+  /** The open session's folders, sent again whenever one changes. */
+  | { type: 'folders'; folders: Folder[] }
   /** Dictated words were added to the call context. */
   | { type: 'context'; context: string }
   /** Whether dictation can hear yet. Words from before that are lost. */
@@ -55,6 +66,11 @@ export type RightApi = {
   answerNow(): void
   /** Saved on every change, and used from the next answer on. */
   saveContext(context: string): void
+  /** Where a dropped file or folder is on this computer. */
+  pathOf(file: File): string
+  /** False when it is not a folder. The reason arrives as an error event. */
+  addFolder(path: string): Promise<boolean>
+  removeFolder(path: string): void
   readMemory(): Promise<string>
   saveMemory(memory: string): void
   /** How long someone must be quiet before they get an answer, in milliseconds. */

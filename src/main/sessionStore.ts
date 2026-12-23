@@ -20,11 +20,17 @@ const STEPS = [`
   CREATE TABLE memory (id INTEGER PRIMARY KEY CHECK (id = 1), text TEXT NOT NULL) STRICT;
 `, `
   CREATE TABLE settings (name TEXT PRIMARY KEY, value ANY NOT NULL) STRICT;
+`, `
+  CREATE TABLE folders (
+    session_id TEXT NOT NULL REFERENCES sessions (id) ON DELETE CASCADE,
+    path TEXT NOT NULL,
+    PRIMARY KEY (session_id, path)
+  ) STRICT;
 `]
 
 const shorten = (name: string) => name.replace(/\s+/g, ' ').trim().slice(0, LONGEST_NAME)
 
-/** Every session on this computer, in one file, with the global memory and the settings. A session exists from its first line or its call context on. */
+/** Every session on this computer, in one file, with the global memory and the settings. A session exists from its first line, call context or folder on. */
 export class SessionStore {
   private db: DatabaseSync
 
@@ -42,14 +48,14 @@ export class SessionStore {
     }
   }
 
-  /** Newest first. Without a name of its own, a session goes by its first line. */
+  /** Newest first. Without a name of its own, a session goes by its first line, call context or folder. */
   list(): SessionInfo[] {
     const rows = this.db.prepare(`
       SELECT id, updated_at AS updatedAt, COALESCE(name,
-        (SELECT text FROM entries WHERE session_id = sessions.id ORDER BY kind = 'answer', at LIMIT 1), context) AS name
-      FROM sessions WHERE context != '' OR EXISTS (SELECT 1 FROM entries WHERE session_id = sessions.id)
-      ORDER BY updated_at DESC`).all() as SessionInfo[]
-    return rows.map((row) => ({ ...row, name: shorten(row.name) }))
+        (SELECT text FROM entries WHERE session_id = sessions.id ORDER BY kind = 'answer', at LIMIT 1), NULLIF(context, ''),
+        (SELECT path FROM folders WHERE session_id = sessions.id ORDER BY rowid LIMIT 1)) AS name
+      FROM sessions ORDER BY updated_at DESC`).all() as (Omit<SessionInfo, 'name'> & { name: string | null })[]
+    return rows.flatMap(({ name, ...row }) => (name === null ? [] : [{ ...row, name: shorten(name) }])) // no name means it is empty
   }
 
   entries(sessionId: string): Entry[] {
@@ -73,6 +79,22 @@ export class SessionStore {
   saveContext(sessionId: string, context: string): void {
     this.db.prepare(`INSERT INTO sessions (id, updated_at, context) VALUES (?, ?, ?)
       ON CONFLICT (id) DO UPDATE SET updated_at = excluded.updated_at, context = excluded.context`).run(sessionId, Date.now(), context.trim() ? context : '')
+  }
+
+  /** In the order they were added. */
+  folders(sessionId: string): string[] {
+    return this.db.prepare('SELECT path FROM folders WHERE session_id = ? ORDER BY rowid').all(sessionId).map(({ path }) => path as string)
+  }
+
+  /** Only where it is. The files themselves are never copied. */
+  addFolder(sessionId: string, path: string): void {
+    this.db.prepare(`INSERT INTO sessions (id, updated_at) VALUES (?, ?)
+      ON CONFLICT (id) DO UPDATE SET updated_at = excluded.updated_at`).run(sessionId, Date.now())
+    this.db.prepare('INSERT INTO folders VALUES (?, ?) ON CONFLICT DO NOTHING').run(sessionId, path)
+  }
+
+  removeFolder(sessionId: string, path: string): void {
+    this.db.prepare('DELETE FROM folders WHERE session_id = ? AND path = ?').run(sessionId, path)
   }
 
   /** Null until the owner writes one. */

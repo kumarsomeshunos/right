@@ -84,9 +84,14 @@ export class AnswerSession {
     this.requestAnswer(askedAt)
   }
 
-  /** Adds something to know without answering it. */
+  /** Adds something that was said, without answering it. */
   addNote(text: string): void {
     this.hasNews = true
+    this.addText(text)
+  }
+
+  /** Adds something to know. It is not news: nobody said it, so on its own it needs no answer. */
+  addText(text: string): void {
     this.socket.send({
       type: 'conversation.item.create',
       item: { type: 'message', role: 'user', content: [{ type: 'input_text', text }] }
