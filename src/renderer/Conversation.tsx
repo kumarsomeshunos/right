@@ -3,9 +3,9 @@ import { WHO } from '../shared/labels.ts'
 import type { Entry } from '../shared/types.ts'
 import { topEntry } from './topEntry.ts'
 
-type Props = { entries: Entry[]; listening: boolean; onError: (message: string) => void }
+type Props = { entries: Entry[]; listening: boolean; ready: boolean; onError: (message: string) => void }
 
-export function Conversation({ entries, listening, onError }: Props) {
+export function Conversation({ entries, listening, ready, onError }: Props) {
   const top = useRef<HTMLElement>(null)
   const [text, setText] = useState('')
 
@@ -38,6 +38,7 @@ export function Conversation({ entries, listening, onError }: Props) {
       </section>
       <form className="ask" onSubmit={ask}>
         <input aria-label="Type a question" placeholder="Type a question" value={text} onChange={(event) => setText(event.target.value)} />
+        <button type="button" disabled={!ready} onClick={() => window.right.answerNow()}>Answer now</button>
       </form>
     </>
   )

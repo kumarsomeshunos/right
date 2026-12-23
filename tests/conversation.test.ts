@@ -1,11 +1,13 @@
 import assert from 'node:assert/strict'
 import test, { type TestContext } from 'node:test'
 import { Conversation } from '../src/main/conversation.ts'
-import type { AppEvent, Entry, Settings, Source } from '../src/shared/types.ts'
+import { Dictation } from '../src/main/dictation.ts'
+import type { AppEvent, Background, Entry, Settings, Source } from '../src/shared/types.ts'
 import { startFakeOpenAI } from './fakeOpenAI.ts'
 import { silence, speech } from './sounds.ts'
 
 const WAIT_LIMIT_MS = 5_000
+const NOTHING_WRITTEN = () => ({ memory: '', context: '' })
 
 async function until(condition: () => boolean, what: string): Promise<void> {
   const limit = Date.now() + WAIT_LIMIT_MS
@@ -15,10 +17,10 @@ async function until(condition: () => boolean, what: string): Promise<void> {
   }
 }
 
-async function open(t: TestContext, settings: Partial<Settings>, thinkMs?: number) {
+async function open(t: TestContext, settings: Partial<Settings>, thinkMs?: number, background: () => Background = NOTHING_WRITTEN) {
   const server = await startFakeOpenAI({ thinkMs })
   const events: AppEvent[] = []
-  const conversation = new Conversation({ url: server.url, key: 'test', voice: null, emit: (event) => events.push(event) })
+  const conversation = new Conversation({ url: server.url, key: 'test', background, emit: (event) => events.push(event) })
   t.after(() => {
     conversation.close()
     server.close()
@@ -154,7 +156,7 @@ test('a rejected key shows the reason OpenAI gave', async (t) => {
   const server = await startFakeOpenAI({ rejectKey: true })
   const errors: string[] = []
   const conversation = new Conversation({
-    url: server.url, key: 'wrong', voice: null,
+    url: server.url, key: 'wrong', background: NOTHING_WRITTEN,
     emit: (event) => { if (event.type === 'error') errors.push(event.message) }
   })
   t.after(() => {
@@ -179,7 +181,7 @@ test('a reopened session continues after its old lines', async (t) => {
   const later = Date.now() + 60_000 // the clock may have been set back since
   const history: Entry[] = [{ id: 'old', at: later, kind: 'them', text: 'My name is Asha' }]
   const conversation = new Conversation({
-    url: server.url, key: 'test', voice: null, history,
+    url: server.url, key: 'test', background: NOTHING_WRITTEN, history,
     emit: (event) => { if (event.type === 'entry') added.push(event.entry) }
   })
   t.after(() => {
@@ -191,4 +193,112 @@ test('a reopened session continues after its old lines', async (t) => {
   await until(() => added.at(-1)?.text === 'Answer 1', 'an answer')
   assert.equal(server.connections[0].sent('conversation.item.create')[0].item.content[0].text, 'What was said so far:\nThem: My name is Asha')
   assert.ok(added.every(({ id, at }) => id !== 'old' && at > later))
+})
+
+test('new notes are used from the next answer on, without sending every letter', async (t) => {
+  const written = { memory: 'I am Asha', context: '' }
+  const app = await open(t, { system: true }, 50, () => written)
+  const updates = () => app.answers().sent('session.update').map(({ session }) => session.instructions)
+  const before = updates().length
+  for (const context of ['A', 'A call', 'A call with Ravi']) {
+    written.context = context
+    app.conversation.backgroundChanged()
+  }
+  assert.equal(updates().length, before)
+  app.say('system')
+  await until(() => app.texts().includes('answer: Answer 1'), 'an answer')
+  assert.equal(updates().length, before + 1)
+  assert.match(updates().at(-1), /I am Asha[\s\S]*A call with Ravi/)
+  const order = app.answers().received.map(({ type }) => type)
+  assert.ok(order.lastIndexOf('session.update') < order.indexOf('response.create'))
+  assert.ok(app.conversation.ask('And now?'))
+  await until(() => app.texts().includes('answer: Answer 2'), 'the second answer')
+  assert.equal(updates().length, before + 1)
+})
+
+test('the notes come before the part that changes with the switches', async (t) => {
+  const app = await open(t, { system: true }, 50, () => ({ memory: 'I am Asha', context: 'A call with Ravi' }))
+  await app.set({ microphone: true })
+  const [first, second] = app.answers().sent('session.update').slice(-2).map(({ session }) => session.instructions)
+  assert.notEqual(first, second)
+  const same = [...first].findIndex((letter, i) => letter !== second[i])
+  assert.ok(same > first.indexOf('A call with Ravi'))
+})
+
+test('dictation writes down every word, the last ones too, and asks nothing', async (t) => {
+  const server = await startFakeOpenAI()
+  t.after(() => server.close())
+  const words: string[] = []
+  let ready = false
+  const dictation = new Dictation({
+    url: server.url, key: 'test',
+    onReady: (now) => { ready = now }, onWords: (text) => words.push(text), onError: assert.fail
+  })
+  await until(() => ready, 'dictation ready')
+  for (const frame of [...speech(600), ...silence(320), ...speech(600)]) dictation.hear(frame)
+  dictation.stop()
+  await until(() => words.length === 2, 'both sentences')
+  for (const frame of [...speech(600), ...silence(320)]) dictation.hear(frame)
+  const [connection] = server.connections
+  assert.deepEqual(words, ['spoken words 1', 'spoken words 2'])
+  assert.equal(connection.kind, 'transcript')
+  assert.equal(connection.sent('input_audio_buffer.commit').length, 2)
+  assert.deepEqual(connection.refused, [])
+})
+
+test('a longer pause turns two halves of a question into one, and counts in the wait', async (t) => {
+  const app = await open(t, { system: true })
+  app.conversation.setPause(1_000)
+  for (const frame of [...speech(600), ...silence(800), ...speech(600), ...silence(980)]) app.conversation.hear('system', frame)
+  assert.equal(app.answers().sent('response.create').length, 0)
+  for (const frame of silence(20)) app.conversation.hear('system', frame)
+  await until(() => app.texts().includes('answer: Answer 1'), 'an answer')
+  assert.equal(app.answers().sent('response.create').length, 1)
+  assert.ok(app.entries()[1].waitMs! >= 1_050)
+})
+
+test('Answer now does not wait for the pause', async (t) => {
+  const app = await open(t, { system: true })
+  app.conversation.setPause(3_000)
+  for (const frame of [...speech(600), ...silence(500)]) app.conversation.hear('system', frame)
+  assert.equal(app.answers().sent('response.create').length, 0)
+  app.conversation.answerNow()
+  app.conversation.answerNow() // a second click while it is being answered adds nothing
+  await until(() => app.texts().includes('answer: Answer 1'), 'an answer')
+  assert.deepEqual(app.texts(), ['them: spoken words 1', 'answer: Answer 1'])
+  assert.ok(app.entries()[1].waitMs! < 1_000)
+  for (const frame of silence(3_000)) app.conversation.hear('system', frame)
+  assert.equal(app.answers().sent('response.create').length, 1)
+  assert.deepEqual(app.refused(), [])
+})
+
+test('Answer now in the middle of a sentence keeps the rest for the next answer', async (t) => {
+  const app = await open(t, { system: true })
+  for (const frame of speech(600)) app.conversation.hear('system', frame)
+  app.conversation.answerNow()
+  app.say('system')
+  await until(() => app.texts().includes('answer: Answer 2'), 'the second answer')
+  assert.equal(app.answers().sent('input_audio_buffer.commit').length, 2)
+  assert.deepEqual(app.refused(), [])
+})
+
+test('Answer now in Listen only waits for the words, then answers once', async (t) => {
+  const app = await open(t, { mode: 'listen', system: true })
+  for (const frame of speech(600)) app.conversation.hear('system', frame)
+  app.conversation.answerNow()
+  assert.equal(app.answers().sent('response.create').length, 0)
+  await until(() => app.texts().includes('answer: Answer 1'), 'an answer')
+  const order = app.answers().received.map(({ type }) => type)
+  assert.ok(order.indexOf('conversation.item.create') < order.indexOf('response.create'))
+  app.say('system')
+  await until(() => app.notes().length === 2, 'the next note')
+  assert.equal(app.answers().sent('response.create').length, 1)
+  assert.deepEqual(app.refused(), [])
+})
+
+test('Answer now with nothing heard says so', async (t) => {
+  const app = await open(t, { system: true })
+  app.conversation.answerNow()
+  assert.deepEqual(app.errors(), [{ type: 'error', message: 'Nothing has been heard yet.' }])
+  assert.equal(app.answers().sent('response.create').length, 0)
 })

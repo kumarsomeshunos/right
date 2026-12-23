@@ -14,7 +14,12 @@ test('reading an answer aloud does not move it away', () => {
 })
 
 test('Listen only follows the newest line', () => {
-  assert.equal(topEntry(list('them', 'answer', 'me', 'them'), true), 'them-3')
+  assert.equal(topEntry(list('them', 'me', 'them'), true), 'them-2')
+})
+
+test('Listen only leaves an answer in place for a few lines, then follows again', () => {
+  assert.equal(topEntry(list('them', 'answer', 'me', 'them', 'me', 'them'), true), 'them-0')
+  assert.equal(topEntry(list('them', 'answer', 'me', 'them', 'me', 'them', 'me'), true), 'me-6')
 })
 
 test('an empty list has no top line', () => {

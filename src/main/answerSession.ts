@@ -23,6 +23,8 @@ export class AnswerSession {
   private answering: { id: string; askedAt: number; text: string; waitMs: number } | null = null
   /** When the newest question that came in during an answer ended. It is answered next. */
   private nextAskedAt: number | null = null
+  /** Something was said that no answer has taken into account yet. */
+  private hasNews = false
 
   constructor(options: Options) {
     this.options = options
@@ -64,8 +66,17 @@ export class AnswerSession {
     this.socket.clearAudio()
   }
 
-  answerTurn(askedAt: number): void {
-    if (this.socket.commitAudio()) this.requestAnswer(askedAt)
+  /** False when there was too little sound to answer. */
+  answerTurn(askedAt: number): boolean {
+    if (!this.socket.commitAudio()) return false
+    this.hasNews = true
+    this.requestAnswer(askedAt)
+    return true
+  }
+
+  /** Answers from what it already knows. An answer that is being written and already covers it is enough. */
+  answerSoFar(askedAt: number): void {
+    if (!this.answering || this.hasNews) this.requestAnswer(askedAt)
   }
 
   answerText(text: string, askedAt: number): void {
@@ -75,6 +86,7 @@ export class AnswerSession {
 
   /** Adds something to know without answering it. */
   addNote(text: string): void {
+    this.hasNews = true
     this.socket.send({
       type: 'conversation.item.create',
       item: { type: 'message', role: 'user', content: [{ type: 'input_text', text }] }
@@ -91,6 +103,7 @@ export class AnswerSession {
       this.nextAskedAt = askedAt
       return
     }
+    this.hasNews = false
     const id = randomUUID()
     this.answering = { id, askedAt, text: '', waitMs: 0 }
     this.socket.send({ type: 'response.create', event_id: id })

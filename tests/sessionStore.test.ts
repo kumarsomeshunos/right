@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
 import test, { type TestContext } from 'node:test'
 import { writeExport } from '../src/main/exportSession.ts'
 import { SessionStore } from '../src/main/sessionStore.ts'
@@ -68,8 +69,63 @@ test('a deleted session leaves no text in the files', (t) => {
 test('an export is readable, has a safe name and never replaces a file', (t) => {
   const dir = folder(t)
   const entries = [line('a', 0, 'them', 'Kya haal hai?'), line('b', 1, 'answer', 'Sab badhiya')]
-  assert.equal(writeExport(dir, 'Q3: plan/budget?', entries), 'Right - Q3 plan budget.md')
-  assert.equal(writeExport(dir, 'Q3: plan/budget?', entries), 'Right - Q3 plan budget (2).md')
+  const session = { name: 'Q3: plan/budget?', context: 'Budget call with Ravi', entries }
+  assert.equal(writeExport(dir, session), 'Right - Q3 plan budget.md')
+  assert.equal(writeExport(dir, session), 'Right - Q3 plan budget (2).md')
   const text = readFileSync(path.join(dir, 'Right - Q3 plan budget.md'), 'utf8')
-  assert.match(text, /^# Q3: plan\/budget\?\n[\s\S]*\*\*Heard\*\* \(\d\d:\d\d\)\n\nKya haal hai\?\n[\s\S]*\*\*Answer\*\*[\s\S]*Sab badhiya/)
+  assert.match(text, /^# Q3: plan\/budget\?\n[\s\S]*\*\*Call context\*\*\n\nBudget call with Ravi\n[\s\S]*\*\*Heard\*\* \(\d\d:\d\d\)\n\nKya haal hai\?\n[\s\S]*\*\*Answer\*\*[\s\S]*Sab badhiya/)
+})
+
+test('a session with only a call context is kept, and can be exported and deleted', (t) => {
+  const dir = folder(t)
+  const store = new SessionStore(':memory:')
+  store.saveContext('one', 'Interview with Ravi')
+  assert.equal(store.list()[0].name, 'Interview with Ravi')
+  store.save('one', line('a', 1, 'them', 'Tell me about you'))
+  assert.equal(store.list()[0].name, 'Tell me about you')
+  assert.equal(store.context('one'), 'Interview with Ravi')
+  assert.equal(writeExport(dir, { name: 'Empty', context: 'Only this', entries: [] }), 'Right - Empty.md')
+  store.delete('one')
+  assert.equal(store.context('one'), '')
+  store.saveContext('two', ' \n ')
+  assert.deepEqual(store.list(), [])
+})
+
+test('an emptied memory stays empty', () => {
+  const store = new SessionStore(':memory:')
+  assert.equal(store.memory(), null)
+  store.saveMemory('I am Asha')
+  store.saveMemory('')
+  assert.equal(store.memory(), '')
+})
+
+test('sessions saved by the first version survive the upgrade', (t) => {
+  const file = path.join(folder(t), 'sessions.db')
+  const old = new DatabaseSync(file)
+  old.exec(`CREATE TABLE sessions (id TEXT PRIMARY KEY, name TEXT, updated_at INTEGER NOT NULL) STRICT;
+    CREATE TABLE entries (id TEXT PRIMARY KEY, session_id TEXT NOT NULL REFERENCES sessions (id) ON DELETE CASCADE,
+      at INTEGER NOT NULL, kind TEXT NOT NULL, text TEXT NOT NULL, wait_ms INTEGER) STRICT;
+    INSERT INTO sessions VALUES ('one', 'My call', 5);
+    INSERT INTO entries VALUES ('a', 'one', 1, 'them', 'Hello', NULL);
+    PRAGMA user_version = 1`)
+  old.close()
+  for (let opened = 0; opened < 2; opened++) {
+    const store = new SessionStore(file)
+    assert.deepEqual(store.list(), [{ id: 'one', name: 'My call', updatedAt: 5 }])
+    assert.deepEqual(store.entries('one'), [line('a', 1, 'them', 'Hello')])
+    assert.equal(store.context('one'), '')
+    store.close()
+  }
+})
+
+test('the pause is remembered', (t) => {
+  const file = path.join(folder(t), 'sessions.db')
+  const store = new SessionStore(file)
+  assert.equal(store.pauseMs(), null)
+  store.savePauseMs(900)
+  store.savePauseMs(1_200)
+  store.close()
+  const reopened = new SessionStore(file)
+  assert.equal(reopened.pauseMs(), 1_200)
+  reopened.close()
 })

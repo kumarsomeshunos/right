@@ -2,8 +2,10 @@ import { app, type BrowserWindow, ipcMain, Menu, session } from 'electron'
 import { randomUUID } from 'node:crypto'
 import { existsSync, readFileSync } from 'node:fs'
 import path from 'node:path'
-import type { AppEvent, Settings, Source } from '../shared/types.ts'
+import { DEFAULT_PAUSE_MS, LONGEST_PAUSE_MS, SHORTEST_PAUSE_MS } from '../shared/audio.ts'
+import { type AppEvent, LONGEST_NOTE, type Settings, type Sound } from '../shared/types.ts'
 import { Conversation } from './conversation.ts'
+import { Dictation } from './dictation.ts'
 import { writeExport } from './exportSession.ts'
 import { readKey, saveKey } from './keyStore.ts'
 import { SessionStore } from './sessionStore.ts'
@@ -21,6 +23,10 @@ let key: string | null = null
 let sessionId = randomUUID() as string
 let conversation: Conversation | null = null
 let settings: Settings = { mode: 'answer', system: false, microphone: false }
+/** Writes into the session it was started in, even after another one is opened. */
+let dictation: Dictation | null = null
+/** Words can still arrive for a session that was just deleted, and must not bring it back. */
+const deleted = new Set<string>()
 /** Events from before the window was listening. Null once it is. */
 let early: AppEvent[] | null = []
 
@@ -29,10 +35,10 @@ function emit(event: AppEvent): void {
   else if (win && !win.isDestroyed()) win.webContents.send('event', event)
 }
 
-/** Private notes on how the owner talks. They are not in git, so most copies of the app have none. */
-function readVoice(): string | null {
+/** Until the owner writes a memory, their private notes on how they talk stand in. Those are not in git, so most copies have none. */
+function readMemory(): string {
   const file = path.join(app.getAppPath(), '.context', 'my-voice.md')
-  return existsSync(file) ? readFileSync(file, 'utf8') : null
+  return store.memory() ?? (existsSync(file) ? readFileSync(file, 'utf8').slice(0, LONGEST_NOTE) : '')
 }
 
 const report = (error: unknown) => emit({ type: 'error', message: (error as Error).message })
@@ -44,37 +50,92 @@ function startConversation(): void {
   if (!key) return emit({ type: 'status', status: 'no-key' })
   const id = sessionId
   conversation = new Conversation({
-    url: testServer || OPENAI_URL, key, voice: readVoice(), history: store.entries(id),
+    url: testServer || OPENAI_URL, key, history: store.entries(id),
+    background: () => ({ memory: readMemory(), context: store.context(id) }),
     emit: (event) => {
       emit(event)
-      try {
+      trySaving(() => {
         if (event.type === 'entry') store.save(id, event.entry)
         if (event.type === 'remove') store.removeEntry(event.id)
-      } catch (error) {
-        emit({ type: 'error', message: `This is not being saved: ${(error as Error).message}` })
-      }
+      })
     }
   })
-  conversation.setSettings(settings)
+  conversation.setPause(store.pauseMs() ?? DEFAULT_PAUSE_MS)
+  applySettings()
+}
+
+/** Works at once, in the middle of a call too. */
+function changePause(pauseMs: number): void {
+  const allowed = Math.min(Math.max(pauseMs, SHORTEST_PAUSE_MS), LONGEST_PAUSE_MS)
+  conversation?.setPause(allowed)
+  trySaving(() => store.savePauseMs(allowed))
+}
+
+/** The microphone leaves the conversation while the owner dictates. */
+function applySettings(): void {
+  conversation?.setSettings({ ...settings, microphone: settings.microphone && !dictation })
 }
 
 /** Sound goes off first, so a call never ends up in the wrong session. */
 function openSession(id: string): void {
+  stopDictation()
   settings = { ...settings, system: false, microphone: false }
   sessionId = id
-  emit({ type: 'session', id, entries: store.entries(id) })
+  emit({ type: 'session', id, context: store.context(id), entries: store.entries(id) })
   startConversation()
 }
 
 function deleteSession(id: string): void {
   if (id === sessionId) openSession(randomUUID()) // stops it from being written to first
+  deleted.add(id)
   store.delete(id)
+}
+
+/** Saving must never stop a call, but the owner has to know when it fails. */
+function trySaving(save: () => void): void {
+  try {
+    save()
+  } catch (error) {
+    emit({ type: 'error', message: `This is not being saved: ${(error as Error).message}` })
+  }
+}
+
+function saveNote(save: (text: string) => void, text: string): void {
+  trySaving(() => save(text.slice(0, LONGEST_NOTE)))
+  conversation?.backgroundChanged()
+}
+
+function addDictated(id: string, words: string): void {
+  if (deleted.has(id)) return
+  const context = [store.context(id), words].filter(Boolean).join('\n')
+  if (context.length > LONGEST_NOTE) return emit({ type: 'error', message: 'The call context is full, so the last words were left out.' })
+  saveNote((text) => store.saveContext(id, text), context)
+  if (id === sessionId) emit({ type: 'context', context })
+}
+
+function startDictation(): void {
+  stopDictation()
+  if (!key) return
+  const id = sessionId
+  dictation = new Dictation({
+    url: testServer || OPENAI_URL, key,
+    onReady: (ready) => emit({ type: 'dictation', ready }),
+    onWords: (words) => addDictated(id, words),
+    onError: (message) => emit({ type: 'error', message })
+  })
+  applySettings()
+}
+
+function stopDictation(): void {
+  dictation?.stop()
+  dictation = null
+  applySettings()
 }
 
 // A save panel would be visible in a screen share, so files go straight to Downloads.
 function exportSession(id: string): string {
   const { name } = store.list().find((info) => info.id === id)!
-  return writeExport(app.getPath('downloads'), name, store.entries(id))
+  return writeExport(app.getPath('downloads'), { name, context: store.context(id), entries: store.entries(id) })
 }
 
 /** Saved sessions that cannot be opened must not stop the app, but the owner has to know. */
@@ -115,11 +176,21 @@ function handleWindowRequests(): void {
     return true
   })
   ipcMain.handle('ask', (_event, text: string) => conversation?.ask(text) ?? false)
+  ipcMain.on('answer-now', () => conversation?.answerNow())
   ipcMain.on('set-settings', (_event, changed: Settings) => {
     settings = changed
-    conversation?.setSettings(settings)
+    applySettings()
   })
-  ipcMain.on('audio', (_event, source: Source, pcm: Int16Array) => conversation?.hear(source, pcm))
+  ipcMain.on('audio', (_event, sound: Sound, pcm: Int16Array) => {
+    if (sound === 'dictation') dictation?.hear(pcm)
+    else conversation?.hear(sound, pcm)
+  })
+  ipcMain.on('save-context', (_event, context: string) => saveNote((text) => store.saveContext(sessionId, text), context))
+  ipcMain.handle('read-memory', () => readMemory())
+  ipcMain.on('save-memory', (_event, memory: string) => saveNote((text) => store.saveMemory(text), memory))
+  ipcMain.handle('read-pause', () => store.pauseMs() ?? DEFAULT_PAUSE_MS)
+  ipcMain.on('set-pause', (_event, pauseMs: number) => changePause(pauseMs))
+  ipcMain.on('set-dictating', (_event, on: boolean) => on ? startDictation() : stopDictation())
   ipcMain.handle('list-sessions', () => store.list())
   ipcMain.handle('open-session', (_event, id?: string) => openSession(id ?? randomUUID()))
   ipcMain.handle('rename-session', (_event, id: string, name: string) => store.rename(id, name))

@@ -1,6 +1,10 @@
-import type { Settings } from '../shared/types.ts'
+import type { Background, Settings } from '../shared/types.ts'
 
-const PLAIN_VOICE = `Keep it to one or two short, simple sentences.
+const RULES = `You help me live, while I am talking to people. I read your answers from a small window.
+Text that starts with "Them:" is what other people said, and "Me:" is what I said. Use both to follow along.
+Text that starts with "Typed:" is me asking you directly. Do what it says.
+Plain text only. No markdown, no introduction, and do not repeat the question.
+Keep it to one or two short, simple sentences, unless my notes ask for another length.
 Answer in the language of the question. If it mixes Hindi and English, mix them the same way.
 Always write Hindi in English letters, never in Devanagari.`
 
@@ -9,13 +13,12 @@ If they did not ask anything, give the one most useful thing I could say.`
 
 const TALKING_TO_ME = 'The audio is me, talking to you. Answer me directly.'
 
-/** `voice` is the owner's private description of how they talk, when there is one. */
-export function buildInstructions(settings: Settings, voice: string | null): string {
-  return `You help me live, while I am talking to people. I read your answers from a small window.
-${settings.system ? CALL : TALKING_TO_ME}
-Text that starts with "Them:" is what other people said, and "Me:" is what I said. Use both to follow along.
-Text that starts with "Typed:" is me asking you directly. Do what it says.
-Plain text only. No markdown, no introduction, and do not repeat the question.
-
-${voice ?? PLAIN_VOICE}`
+/** What changes most often comes last, because OpenAI only reuses the part before the first change. */
+export function buildInstructions(settings: Settings, { memory, context }: Background): string {
+  return [
+    RULES,
+    memory && `My notes about me and how I talk:\n${memory}`,
+    context && `My notes about this call:\n${context}`,
+    settings.system ? CALL : TALKING_TO_ME
+  ].filter(Boolean).join('\n\n')
 }

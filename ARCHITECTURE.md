@@ -18,7 +18,7 @@ _Auto-filled by the AI from the Project Description on the first session. The AI
 - **Type:** Desktop app, for macOS and Windows
 - **Purpose:** Answer from what the user hears, says, sees and has on file, in a window hidden from screen sharing.
 - **Target Users:** Not confirmed (v1 was for the owner only)
-- **Stage:** Step 1 of the build plan works on macOS and Windows. Step 2, sessions, works on macOS
+- **Stage:** Step 1 of the build plan works on macOS and Windows. Step 2, sessions, and the first part of step 3, call context and global memory, work on macOS
 
 ---
 
@@ -115,7 +115,7 @@ The owner's top requirement is a very fast answer. **Proposed, not yet approved 
 ![Sessions and memory](docs/diagrams/3-sessions-and-memory.png)
 ![How context is managed](docs/diagrams/4-what-the-ai-gets.png)
 
-Global memory and the call context are loaded at the start of a session and left unchanged while it runs, because editing earlier content stops the AI service from reusing (caching) it. New material is added at the end. A change to global memory applies the next time a session is started or opened.
+Global memory and the call context are sent before the conversation starts and only sent again when the owner edits them, because a change to earlier content stops the AI service from reusing (caching) what follows it. An edit is used from the next answer on. New material is added at the end.
 
 ### Input and modes
 
@@ -136,7 +136,7 @@ Global memory and the call context are loaded at the start of a session and left
 ### How step 1 works
 
 1. The window captures each source as 20 ms pieces of 24 kHz mono sound and sends them to the main process.
-2. `pauseDetector.ts` drops silence and ends a turn after 300 ms of quiet. Sound is sent to OpenAI while the person is still talking, so nothing waits at the end.
+2. `pauseDetector.ts` drops silence and ends a turn after a pause. The owner sets its length in Settings, from 0.3 to 3 seconds, and it starts at 0.3. Sound is sent to OpenAI while the person is still talking, so nothing waits at the end.
 3. `conversation.ts` decides where each source goes:
 
 | Mode | System audio | Microphone |
@@ -164,6 +164,21 @@ Rules to keep:
 - Lines have ids made by the app. OpenAI's ids belong to one connection, so they must not be used for saving.
 - Save panels, `confirm` and `prompt` open windows that are not hidden. Renaming, deleting and errors all stay inside the app's window.
 
+### How step 3 works so far
+
+- `instructions.ts` puts together what the model is told first: fixed rules, global memory, call context, and last the one line that depends on the sound switches. What changes most often comes last, so the rest can be reused.
+- Both notes are saved on every change, but OpenAI is only told just before the next answer. Typing sends nothing.
+- Each note holds up to 8,000 characters. OpenAI documents no limit for Realtime instructions, only the 128,000-token window, so this is our own.
+- `dictation.ts` fills the call context by voice. It has its own connection, is never answered, and takes the microphone out of the conversation while it runs. Its words go to the session it was started in, even when they arrive after another one is opened.
+- Leaving the page stops dictation, so the microphone is never on out of sight.
+
+**Answer now** sends what was heard so far without waiting for the pause.
+
+- A turn that is still open ends at once and is answered. Whatever is said after the click becomes the next turn.
+- When the words only go to a transcript, as in Listen only, it waits for them to be written down first, so the answer does not miss them.
+- With no open turn it answers from the conversation so far. A second click during an answer that already covers everything does nothing.
+- In Listen only, the answer stays in place until five more lines have come in, then the window follows the newest line again.
+
 ### AI model: approved with step 1
 
 Checked against OpenAI's docs on 2026-12-22.
@@ -180,7 +195,7 @@ Each step ends with something the owner can use and check.
 
 1. **Live answers: built, works with a real key on macOS.** Hidden window, system audio and microphone switches, the app spotting the pause itself, streamed answers, typing, Listen-only mode.
 2. **Sessions: built, works on macOS.** Session list, everything saved, reopen, rename, delete, export.
-3. **Context.** Call context, global memory, session memory, folders.
+3. **Context.** In three parts: call context and global memory (**done on macOS**), then folders, then session memory.
 4. **Screenshots and settings.** Automatic and dropped screenshots, every behaviour configurable.
 5. **Windows, then installers.** The owner chose on 2026-12-22 to finish on macOS first. Step 1 has already passed on Windows, so nothing should be built that only works on a Mac.
 
@@ -195,14 +210,18 @@ Each step ends with something the owner can use and check.
 
 _Added as models are defined. One entry per model with fields, relationships, and invariants._
 
-**`sessions`:** `id`, `name` (empty until renamed), `updated_at`.
+**`sessions`:** `id`, `name` (empty until renamed), `updated_at`, `context` (the call context, empty when there is none).
 
 **`entries`:** `id`, `session_id`, `at`, `kind` (`them`, `me`, `typed` or `answer`), `text`, `wait_ms` (answers only). One line of a session each.
 
 - `at` is when the line first appeared. It is never the same twice in a session, so it also gives the order, even when text arrives late.
-- Lines without text are never saved.
+- Lines without text are never saved. A session without lines or a call context is not listed.
 - Deleting a session deletes its lines and overwrites their text in the file.
-- `PRAGMA user_version` holds the version of the tables. Raise it when they change.
+- `PRAGMA user_version` holds the version of the tables, now 3. To change them, add a step to `STEPS` in `sessionStore.ts`. Never edit an old step.
+
+**`memory`:** one row with `text`, the global memory. No row until the owner writes one, and an emptied memory stays empty.
+
+**`settings`:** `name` and `value`. So far only `pauseMs`, which has no row until the owner changes it.
 
 ---
 
@@ -233,6 +252,8 @@ All of these were set by the owner on 2026-12-22.
 10. **Several languages, mainly English and Hindi.** This includes speech that mixes the two. Hindi answers are written in English letters, not Devanagari.
 11. **Answers sound like the user.** First person, in their own way of speaking, using true facts about them. The profile is private and never goes in the repo.
 12. **Sessions stay on the user's computer,** and export as Markdown. The owner approved the step 2 plan on 2026-12-22.
+13. **The user controls how long a pause ends a question.** The owner asked for this on 2026-12-22, because people who stop to think were answered halfway. Every extra second is added to the wait, so the shortest pause stays the default.
+14. **Answer now is always on the main screen.** The owner asked for this on 2026-12-22, so a long pause can be cut short when the question is clearly over.
 
 ---
 
@@ -262,6 +283,16 @@ _Filled in as test infrastructure is set up. Capture test framework, coverage ex
 - `npm test` runs the logic against a fake OpenAI server that refuses what the real one refuses, such as a second answer request or too little audio.
 - `npm run typecheck` checks types. The build does not.
 - `npm start -- --test-server=ws://127.0.0.1:PORT` runs the app without the real key. `--show-in-captures` turns hiding off, as the control for hiding checks.
+
+### Step 3 check, call context and memory, 2026-12-22, macOS 27.2.1
+
+Run in the real app against the fake server, on a copy of a profile saved by step 2. Old sessions survived the upgrade. Context and memory reached the model with the next answer, nothing was sent while typing, and both survived a force-quit. A new session did not get the old context. Export includes it and deleting removes it from the file. With a pretend microphone, dictation wrote down the last words after Stop, sent no sound afterwards and none to the conversation. The step 1 and 2 checks still pass, sound still reaches the main process in 13 to 22 ms, and the window stayed hidden.
+
+The pause was tested with real system audio and one recording that has a one second gap in it: 0.3 s gave two answers, 1.8 s gave one, and back at 0.3 s it gave two again. It worked without turning the sound off. With the pause at 3 s, an answer took 3.3 s on its own and 0.3 s after Answer now, against the fake server's 0.3 s.
+
+A test script that uses Chromium's pretend microphone gets pretend system audio too, so never use it to check system audio.
+
+**Not covered:** answer times and quality with the real model and long notes, dictation with a real voice, and Windows.
 
 ### Step 2 check, 2026-12-22, macOS 27.2.1
 
@@ -338,7 +369,7 @@ Not covered: a packaged app, the microphone, and Windows.
 - So the app should spot the pause itself and ask at once, as already proposed. With a 200 to 300 ms pause that should give roughly 700 to 800 ms. **This is an estimate, not a measurement.**
 - With a voice profile loaded and longer questions, single runs took 676 ms (English), 711 ms (Hindi) and 857 ms (mixed). Spoken Hindi and mixed questions were understood, and answers came back in English letters as asked.
 
-Not covered: real call audio, long sessions, screenshots, folder matches, other networks. A short pause can also cut in while someone is still thinking, so the length should be a setting and needs testing with real speech.
+Not covered: real call audio, long sessions, screenshots, folder matches, other networks. A short pause can also cut in while someone is still thinking, so the length is a setting and still needs testing with real speech.
 
 ---
 
@@ -353,9 +384,8 @@ _Filled in as deployment takes shape. Hosting target, build pipeline, environmen
 _Added as shortcuts are taken. Note the trade-off and when to revisit._
 
 - [ ] Speech is told apart from noise by loudness only. Loud music or background talk can count as speech. Revisit after real calls.
-- [ ] The pause length (300 ms) is fixed in `pauseDetector.ts`. It becomes a setting in step 4.
-- [ ] Saved sessions are not encrypted. Anyone who can use this computer login can read them. Exports are plain text too.
-- [ ] The voice profile is read from `.context/my-voice.md`. Global memory replaces it in step 3.
+- [ ] Saved sessions are not encrypted. Anyone who can use this computer login can read them, the call context and the global memory. Exports are plain text too.
+- [ ] Until the owner edits the global memory, `.context/my-voice.md` is used in its place. Remove that from `index.ts` once they have saved their own.
 
 ---
 
@@ -393,3 +423,5 @@ _Updated every session with a one-line summary of what changed._
 | 2026-12-22 | macOS comes first, Windows moves to step 5. Tested the microphone and Listen only in the app. Fixed a switch cutting off whoever was speaking. 22 tests pass. |
 | 2026-12-22 | Step 1 passed on Windows. Removed the window's name so share menus skip it, moved to Electron's newer key encryption, and added Windows help for system audio. |
 | 2026-12-22 | Built step 2: sessions are saved as they happen and can be reopened, renamed, exported and deleted. 30 tests pass. The owner confirmed it works on macOS. |
+| 2026-12-22 | Built the first part of step 3: call context, typed or dictated, and a global memory in Settings. Added a setting for the pause that ends a question, and an Answer now button that skips it. 45 tests pass. |
+| 2026-12-23 | The owner tried call context, global memory, the pause setting and Answer now on macOS and confirmed they work. |

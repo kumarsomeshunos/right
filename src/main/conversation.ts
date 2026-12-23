@@ -1,8 +1,8 @@
 import { randomUUID } from 'node:crypto'
-import type { AppEvent, Entry, Settings, Source } from '../shared/types.ts'
+import type { AppEvent, Background, Entry, Settings, Source } from '../shared/types.ts'
 import { AnswerSession } from './answerSession.ts'
 import { buildInstructions } from './instructions.ts'
-import { PAUSE_MS, PauseDetector } from './pauseDetector.ts'
+import { PauseDetector } from './pauseDetector.ts'
 import { TranscriptStream } from './transcriptStream.ts'
 
 const SOURCES: Source[] = ['system', 'microphone']
@@ -10,7 +10,7 @@ const LABELS = { them: 'Them', me: 'Me', typed: 'Typed', answer: 'You answered' 
 /** Enough to pick up where a dropped connection left off without slowing the next answer. */
 const REPLAY_CHARACTERS = 12_000
 
-type Options = { url: string; key: string; voice: string | null; history?: Entry[]; emit: (event: AppEvent) => void }
+type Options = { url: string; key: string; background: () => Background; history?: Entry[]; emit: (event: AppEvent) => void }
 
 /** Other people get the answers. The owner's own voice is only answered when it is the one source. */
 function destination(source: Source, settings: Settings): 'off' | 'answers' | 'transcript' {
@@ -24,6 +24,10 @@ export class Conversation {
   private settings: Settings = { mode: 'answer', system: false, microphone: false }
   private entries: Map<string, Entry>
   private lastAt: number
+  /** The owner changed the background since OpenAI was last told. */
+  private backgroundIsOld = false
+  /** When the owner asked for an answer while words were still being written down. */
+  private askedEarlyAt: number | null = null
   private detectors = { system: new PauseDetector(), microphone: new PauseDetector() }
   private transcripts: Partial<Record<Source, TranscriptStream>> = {}
   private answers: AnswerSession
@@ -36,7 +40,7 @@ export class Conversation {
     this.answers = new AnswerSession({
       url: options.url,
       key: options.key,
-      instructions: () => buildInstructions(this.settings, options.voice),
+      instructions: () => buildInstructions(this.settings, options.background()),
       onReady: () => {
         this.replay()
         options.emit({ type: 'status', status: 'ready' })
@@ -65,22 +69,40 @@ export class Conversation {
     for (const source of SOURCES) {
       if (destination(source, settings) === 'transcript') this.transcripts[source] ??= this.openTranscript(source)
     }
-    this.answers.updateInstructions()
+    this.updateInstructions()
+  }
+
+  setPause(pauseMs: number): void {
+    for (const source of SOURCES) this.detectors[source].pauseMs = pauseMs
+  }
+
+  /** Told to OpenAI just before the next answer, not on every letter the owner types. */
+  backgroundChanged(): void {
+    this.backgroundIsOld = true
   }
 
   hear(source: Source, pcm: Int16Array): void {
     if (!this.settings[source]) return
     for (const event of this.detectors[source].push(pcm)) {
       if (event.type === 'audio') this.target(source).hear(event.pcm)
-      else this.endTurn(source, event.type, performance.now() - PAUSE_MS)
+      else this.endTurn(source, event.type, performance.now() - this.detectors[source].pauseMs)
     }
   }
 
   ask(text: string): boolean {
     if (!this.ready) return false
     this.show({ id: randomUUID(), kind: 'typed', text }, true)
+    this.useNewBackground()
     this.answers.answerText(`${LABELS.typed}: ${text}`, performance.now())
     return true
+  }
+
+  /** Answers what was heard so far, without waiting for the pause. */
+  answerNow(): void {
+    const answered = SOURCES.map((source) => this.finishTurn(source))
+    if (answered.includes(true)) return
+    this.askedEarlyAt = performance.now()
+    this.answerOnceWritten()
   }
 
   close(): void {
@@ -96,16 +118,41 @@ export class Conversation {
     return this.isAnswered(source) ? this.answers : this.transcripts[source]!
   }
 
-  private endTurn(source: Source, how: 'end' | 'discard', endedAt: number): void {
+  /** True when it asked for an answer. */
+  private endTurn(source: Source, how: 'end' | 'discard', endedAt: number): boolean {
     if (how === 'discard') this.target(source).forgetTurn()
-    else if (this.isAnswered(source)) this.answers.answerTurn(endedAt)
-    else this.transcripts[source]!.endTurn()
+    else if (this.isAnswered(source)) {
+      this.useNewBackground()
+      return this.answers.answerTurn(endedAt)
+    } else this.transcripts[source]!.endTurn()
+    return false
   }
 
-  private finishTurn(source: Source): void {
-    for (const event of this.detectors[source].flush()) {
-      if (event.type !== 'audio') this.endTurn(source, event.type, performance.now())
+  // Words that only go to a transcript must arrive first, or the answer would miss them.
+  private answerOnceWritten(): void {
+    if (this.askedEarlyAt === null || SOURCES.some((source) => this.transcripts[source]?.writing)) return
+    const askedAt = this.askedEarlyAt
+    this.askedEarlyAt = null
+    if (![...this.entries.values()].some(({ text }) => text)) {
+      return this.options.emit({ type: 'error', message: 'Nothing has been heard yet.' })
     }
+    this.useNewBackground()
+    this.answers.answerSoFar(askedAt)
+  }
+
+  private useNewBackground(): void {
+    if (this.backgroundIsOld) this.updateInstructions()
+  }
+
+  private updateInstructions(): void {
+    this.backgroundIsOld = false
+    this.answers.updateInstructions()
+  }
+
+  /** True when it asked for an answer. */
+  private finishTurn(source: Source): boolean {
+    const [event] = this.detectors[source].flush()
+    return event !== undefined && event.type !== 'audio' && this.endTurn(source, event.type, performance.now())
   }
 
   // Stays open once opened, because the last words are still being written down after a switch.
@@ -117,7 +164,9 @@ export class Conversation {
       onHeard: ({ id, text, done }) => {
         this.show({ id, kind, text }, done)
         if (done && text) this.answers.addNote(`${LABELS[kind]}: ${text}`)
+        this.answerOnceWritten()
       },
+      onLost: () => this.answerOnceWritten(),
       onError: (message) => this.options.emit({ type: 'error', message })
     })
   }

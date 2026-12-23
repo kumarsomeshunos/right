@@ -1,5 +1,5 @@
 import { FRAME_SAMPLES, SAMPLE_RATE } from '../shared/audio.ts'
-import type { Source } from '../shared/types.ts'
+import type { Sound } from '../shared/types.ts'
 
 const SYSTEM_AUDIO_HELP = navigator.userAgent.includes('Windows')
   ? 'Right cannot hear the system audio. Check that speakers or headphones are connected, then try again.'
@@ -8,20 +8,20 @@ const SYSTEM_AUDIO_HELP = navigator.userAgent.includes('Windows')
 // Clean sound straight from the computer. The usual call filters would only damage it.
 const UNPROCESSED = { echoCancellation: false, noiseSuppression: false, autoGainControl: false }
 
-const openStream = (source: Source) =>
-  source === 'system'
+const openStream = (sound: Sound) =>
+  sound === 'system'
     ? navigator.mediaDevices.getDisplayMedia({ video: true, audio: UNPROCESSED })
     : navigator.mediaDevices.getUserMedia({ audio: true })
 
 /** Starts sending one source to the main process. Returns a function that stops it. */
-export async function startCapture(source: Source, onLost: (reason: string) => void): Promise<() => void> {
-  const stream = await openStream(source)
+export async function startCapture(sound: Sound, onLost: (reason: string) => void): Promise<() => void> {
+  const stream = await openStream(sound)
   const stopTracks = () => stream.getTracks().forEach((track) => track.stop())
   const [track] = stream.getAudioTracks()
   // A missing macOS permission gives a dead track, never an error.
   if (!track || track.readyState === 'ended') {
     stopTracks()
-    throw new Error(source === 'system' ? SYSTEM_AUDIO_HELP : 'Right cannot hear the microphone.')
+    throw new Error(sound === 'system' ? SYSTEM_AUDIO_HELP : 'Right cannot hear the microphone.')
   }
 
   const context = new AudioContext({ sampleRate: SAMPLE_RATE })
@@ -30,7 +30,7 @@ export async function startCapture(source: Source, onLost: (reason: string) => v
     numberOfOutputs: 0,
     processorOptions: { frameSamples: FRAME_SAMPLES }
   })
-  worklet.port.onmessage = ({ data }) => window.right.sendAudio(source, data)
+  worklet.port.onmessage = ({ data }) => window.right.sendAudio(sound, data)
   context.createMediaStreamSource(new MediaStream([track])).connect(worklet)
 
   const stop = () => {
@@ -39,7 +39,7 @@ export async function startCapture(source: Source, onLost: (reason: string) => v
   }
   track.onended = () => {
     stop()
-    onLost(source === 'system' ? 'System audio stopped. Turn it on again.' : 'The microphone stopped. Turn it on again.')
+    onLost(sound === 'system' ? 'System audio stopped. Turn it on again.' : 'The microphone stopped. Turn it on again.')
   }
   return stop
 }

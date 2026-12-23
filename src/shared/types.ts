@@ -1,5 +1,8 @@
 export type Source = 'system' | 'microphone'
 
+/** Dictation is the microphone too, but it fills the call context instead of joining the conversation. */
+export type Sound = Source | 'dictation'
+
 export type Settings = {
   mode: 'answer' | 'listen'
   system: boolean
@@ -16,6 +19,12 @@ export type Entry = {
   waitMs?: number
 }
 
+/** What the owner wrote for the AI to know: about themselves, and about this call. */
+export type Background = { memory: string; context: string }
+
+/** The most characters the memory or a call context can hold. Our own limit: longer notes make answers slower. */
+export const LONGEST_NOTE = 8_000
+
 export type SessionInfo = { id: string; name: string; updatedAt: number }
 
 export type Status = 'no-key' | 'connecting' | 'ready'
@@ -25,7 +34,11 @@ export type AppEvent =
   | { type: 'entry'; entry: Entry }
   | { type: 'remove'; id: string }
   /** Another session is open now. Sound is off until the owner turns it on again. */
-  | { type: 'session'; id: string; entries: Entry[] }
+  | { type: 'session'; id: string; context: string; entries: Entry[] }
+  /** Dictated words were added to the call context. */
+  | { type: 'context'; context: string }
+  /** Whether dictation can hear yet. Words from before that are lost. */
+  | { type: 'dictation'; ready: boolean }
   | { type: 'status'; status: Status }
   | { type: 'error'; message: string }
 
@@ -35,9 +48,19 @@ export type RightApi = {
   /** False when it could not be saved. The reason arrives as an error event. */
   saveKey(key: string): Promise<boolean>
   setSettings(settings: Settings): void
-  sendAudio(source: Source, pcm: Int16Array): void
+  sendAudio(sound: Sound, pcm: Int16Array): void
   /** False when there is no connection, so the text can stay in the box. */
   ask(text: string): Promise<boolean>
+  /** Answers what was heard so far, without waiting for the pause. */
+  answerNow(): void
+  /** Saved on every change, and used from the next answer on. */
+  saveContext(context: string): void
+  readMemory(): Promise<string>
+  saveMemory(memory: string): void
+  /** How long someone must be quiet before they get an answer, in milliseconds. */
+  readPause(): Promise<number>
+  setPause(pauseMs: number): void
+  setDictating(on: boolean): void
   listSessions(): Promise<SessionInfo[]>
   /** Without an id it starts a new session. */
   openSession(id?: string): Promise<void>

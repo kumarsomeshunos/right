@@ -8,7 +8,7 @@
 
 * { box-sizing: border-box; margin: 0; }
 html, body, #root { height: 100%; }
-button, input { font: inherit; color: inherit; border: 1px solid var(--line); background: rgb(255 255 255 / 6%); }
+button, input, textarea { font: inherit; color: inherit; border: 1px solid var(--line); background: rgb(255 255 255 / 6%); }
 button { cursor: pointer; }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 
@@ -39,6 +39,21 @@ nav { display: flex; flex-wrap: wrap; gap: 6px; padding: 4px 14px 10px; border-b
 .toggle { padding: 3px 10px; border-radius: 999px; font-size: 13px; color: var(--quiet); }
 .toggle[aria-pressed='true'] { color: #10261b; background: var(--accent); border-color: var(--accent); }
 
+/* One line until it is opened, so the answers keep the room. */
+.context { border-bottom: 1px solid var(--line); }
+.context-bar { display: block; width: 100%; padding: 7px 14px; border: 0; background: none; text-align: left; font-size: 13px; color: var(--quiet); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.context-bar:hover { color: #f4f4f4; }
+.context .note { padding: 0 14px 12px; }
+
+.note, .note label { display: grid; gap: 6px; font-size: 13px; }
+.note-foot { display: flex; align-items: center; gap: 10px; font-size: 12px; color: var(--quiet); }
+.note-foot .count { margin-left: auto; }
+.settings { flex: 1; overflow-y: auto; border-top: 1px solid var(--line); }
+.pause { display: grid; grid-template-columns: 1fr auto; gap: 6px; padding: 14px; border-bottom: 1px solid var(--line); font-size: 13px; }
+.pause input, .pause small { grid-column: 1 / -1; }
+.pause input { padding: 0; border: 0; accent-color: var(--accent); }
+.settings .note { padding: 16px 14px; border-bottom: 1px solid var(--line); }
+
 .entries { flex: 1; overflow-y: auto; padding: 0 14px; user-select: text; }
 .entries::after { content: ''; display: block; height: calc(100% - 90px); } /* room for the newest question to reach the top */
 article { padding-top: 12px; overflow-wrap: anywhere; }
@@ -63,11 +78,15 @@ small { font-size: 12px; }
 .sessions .danger { color: #ff9b9b; }
 .notice { padding: 10px 0; font-size: 13px; color: var(--accent); user-select: text; overflow-wrap: anywhere; }
 
-.ask { padding: 10px 14px 14px; }
+.ask { display: flex; gap: 8px; padding: 10px 14px 14px; }
+.ask input { min-width: 0; }
+.ask button { flex: none; padding: 0 14px; border-radius: 10px; color: var(--accent); }
+.ask button:hover:enabled { background: rgb(255 255 255 / 12%); }
 input { width: 100%; padding: 8px 12px; border-radius: 10px; }
+textarea { width: 100%; padding: 8px 12px; border-radius: 10px; resize: none; user-select: text; }
 .key { display: grid; gap: 12px; padding: 16px 14px; }
 .key button { justify-self: start; padding: 6px 18px; border-radius: 10px; }
-.key button:disabled { opacity: 0.5; cursor: default; }
+button:disabled { opacity: 0.5; cursor: default; }
 
 .error { display: flex; gap: 8px; margin: 0 14px 14px; padding: 8px 12px; border-radius: 10px; background: #5a2626; font-size: 13px; user-select: text; }
 .error button { margin-left: auto; border: 0; background: none; }

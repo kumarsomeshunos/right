@@ -45,3 +45,18 @@ test('switching off mid-sentence ends the turn once', () => {
   assert.deepEqual(ends(detector.flush()), ['end'])
   assert.deepEqual(detector.flush(), [])
 })
+
+test('with a longer pause, someone who stops to think is not cut off', () => {
+  const detector = new PauseDetector()
+  detector.pauseMs = 1_500
+  assert.deepEqual(ends(run(detector, [...speech(1_000), ...silence(1_000), ...speech(1_000), ...silence(1_480)])), [])
+  assert.deepEqual(ends(run(detector, silence(20))), ['end'])
+})
+
+test('the pause can change while someone is talking', () => {
+  const detector = new PauseDetector()
+  detector.pauseMs = 3_000
+  run(detector, [...speech(1_000), ...silence(1_000)])
+  detector.pauseMs = 300
+  assert.deepEqual(ends(run(detector, silence(20))), ['end'])
+})
