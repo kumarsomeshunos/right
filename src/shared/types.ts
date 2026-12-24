@@ -84,5 +84,7 @@ export type RightApi = {
   deleteSession(id: string): Promise<void>
   /** The name of the new file in Downloads, or null when it failed. */
   exportSession(id: string): Promise<string | null>
+  /** Gives the keyboard back to the app behind, after a click that needs no typing. */
+  releaseKeyboard(): void
   close(): void
 }

@@ -10,7 +10,7 @@ import { writeExport } from './exportSession.ts'
 import { findFolder, Folders } from './folders.ts'
 import { readKey, saveKey } from './keyStore.ts'
 import { SessionStore } from './sessionStore.ts'
-import { createHiddenWindow } from './window.ts'
+import { createHiddenWindow, releaseKeyboard, showWindow } from './window.ts'
 
 const OPENAI_URL = 'wss://api.openai.com/v1/realtime'
 
@@ -236,6 +236,7 @@ function handleWindowRequests(): void {
       return null
     }
   })
+  ipcMain.on('release-keyboard', () => win && releaseKeyboard(win))
   ipcMain.on('close', () => app.quit())
 }
 
@@ -270,9 +271,11 @@ process.on('uncaughtException', (error) => {
   report(error)
 })
 
-if (process.platform === 'darwin') app.setActivationPolicy('accessory') // no Dock icon to give it away
+// No Dock icon to give it away, and it never becomes the app in front, so a click on it does not
+// take the owner out of the app they are using.
+if (process.platform === 'darwin') app.setActivationPolicy('prohibited')
 app.on('window-all-closed', () => app.quit())
-app.on('second-instance', () => win?.show())
+app.on('second-instance', () => win && showWindow(win))
 
 // Two running copies would fight over the system audio.
 if (!app.requestSingleInstanceLock()) app.quit()

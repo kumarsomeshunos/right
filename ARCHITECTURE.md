@@ -153,6 +153,7 @@ Rules to keep:
 - Every window comes from `createHiddenWindow`. Developer tools, the About panel, tooltips (`title`), drop-down lists and right-click menus open separate windows that are not hidden, so the app uses none of them.
 - The key is encrypted with `safeStorage` and never reaches the window.
 - In Answer mode only a new answer scrolls the list, so an answer stays put while the owner reads it aloud.
+- On a Mac, Right never becomes the app in front (`app.setActivationPolicy('prohibited')`), and it opens with `showWindow`, never `win.show()`. It holds the keyboard only while the owner types or has text selected. The page decides after every click (`needsKeyboard` in `src/renderer/keyboard.ts`) and asks the main process to give the keyboard back (`releaseKeyboard` in `window.ts`). Presses on the title bar or an edge never reach the page, so `releaseAfterFramePresses` gives the keyboard back for those. It listens to the page's `focus` event, because the window's own one is not sent every time. Once the keyboard is gone, code cannot take it back (`win.focus()` does nothing while the app may not activate), only a click can. That is why a click on text waits for a double-click before giving the keyboard back. A new text box needs no extra code. Anything else that should keep the keyboard has to be added to `needsKeyboard`.
 
 ### How step 2 works
 
@@ -265,6 +266,7 @@ All of these were set by the owner on 2026-12-22.
 13. **The user controls how long a pause ends a question.** The owner asked for this on 2026-12-22, because people who stop to think were answered halfway. Every extra second is added to the wait, so the shortest pause stays the default.
 14. **Answer now is always on the main screen.** The owner asked for this on 2026-12-22, so a long pause can be cut short when the question is clearly over.
 15. **Folders belong to one session,** so one call's files never end up in another. The owner approved this on 2026-12-23, with text files first and no new package.
+16. **Right takes the keyboard only for typing and copying.** A click anywhere else leaves the keyboard with the app the owner was using, and Right never becomes the app in front. The owner approved this on 2026-12-23. Electron has no setting for it: its panel window type did not stop clicks from taking the focus, and switching the window between focusable and not stopped working once it had held the keyboard. So the app is set to never activate, and the window gives the keyboard back after each click that needs no typing. A native helper was not needed.
 
 ---
 
@@ -293,7 +295,65 @@ _Filled in as test infrastructure is set up. Capture test framework, coverage ex
 
 - `npm test` runs the logic against a fake OpenAI server that refuses what the real one refuses, such as a second answer request or too little audio.
 - `npm run typecheck` checks types. The build does not.
+- Without Node.js installed, the Node.js inside Electron runs the tests, the type check and the build: set `ELECTRON_RUN_AS_NODE=1` and use `node_modules/electron/dist/Electron.app/Contents/MacOS/Electron` in place of `node`. Checked on macOS on 2026-12-23. Adding a package still needs `npm`.
 - `npm start -- --test-server=ws://127.0.0.1:PORT` runs the app without the real key. `--show-in-captures` turns hiding off, as the control for hiding checks.
+
+### Focus check, 2026-12-23, macOS 27.2.1, Electron 45.8.2
+
+Run with real clicks while a TextEdit note had the keyboard, then typing to see where the letters land. No project code was changed.
+
+- **A click anywhere on Right makes its app the front app, and the typing that follows is lost.** Opening Right takes the keyboard too.
+- **`type: 'panel'` does not prevent this,** so the comment in `window.ts` is wrong. In a test app, a plain panel, a frameless one, a see-through one and one with Right's exact options all took the focus, even from a click on the title bar. `focusable: false` made no difference while the app could be activated. Electron's docs say the panel flag is added "at runtime" and offer no other option.
+- **The test can tell the difference:** a native macOS panel clicked the same way kept the keyboard in TextEdit, and a normal native window beside it took it.
+- **Dead end:** switching the window between focusable and not. It stops holding once the window has really had the keyboard.
+- **Works in the test app:** `app.setActivationPolicy('prohibited')`, the window left focusable, and `win.blur()` right after a click that is not on a text box. The keyboard is back in the other app a few milliseconds after the mouse is let go, a click on the text box keeps the keyboard in the window, and the other app stays in front throughout.
+
+### Focus fix check, 2026-12-23, macOS 27.2.1, Electron 45.8.2
+
+Run on Right itself with a test profile, real clicks and a TextEdit note beside it. After each click a letter was typed to see where it lands.
+
+- **Opening Right** leaves the other app in front and the keyboard with it.
+- **The keyboard goes back to the other app** after a click on a button, an empty part, Call context or Sessions, and after a click on the title bar, a drag of the title bar and a press on an edge of the window. The drag goes on after the keyboard is gone.
+- **The keyboard stays in Right** after a click in the question box or the key box, after Rename, and after selecting text by dragging or by double-click. The other app stays in front the whole time. A button click after that gives the keyboard back, even with text still selected.
+- **The everyday order works too:** click a text box in Right, click back into the other app, then click or drag Right's title bar. The keyboard stays in the other app, and the next click in a text box takes it again. This failed at first, because Electron's window `focus` event stays away when the keyboard comes back after a click into another app. The page's `focus` event (`webContents`) does arrive, so the rule uses that.
+- **Double-click to select failed at first.** The first click gave the keyboard back, and the second click selected the word without bringing the keyboard back, so Cmd+C would have copied from the other app. Now a click on text waits half a second before giving the keyboard back.
+- **How fast it is:** after a click on a button, the title bar or an edge, a letter typed 0.15 seconds later landed in the other app. After a click on text or an empty part it takes half a second, because of the wait for a double-click.
+- **System audio works** with the app set to `prohibited`: macOS showed its permission prompt, and a played recording reached the app and got an answer from the fake server.
+- **The window is still hidden** from ScreenCaptureKit stills, ScreenCaptureKit streams and the `screencapture` tool, before and after clicks. Sharing just the window gave a black picture. The control run with `--show-in-captures` showed it.
+- **The owner put a key into the key box by hand** and it was saved, so the key box takes the keyboard.
+
+**Not covered:** typing a question and Cmd+C on a selected answer, which the owner has to try by hand because Claude's typing tool refuses to type while Right holds the keyboard. The microphone prompt. Windows, where nothing was changed.
+
+### End-to-end check, 2026-12-23 and 24, macOS 27.2.1, Electron 45.8.2
+
+Every built feature, run in the real app on the focus-fix build, from the second Mac login. All of it against the fake server, so no paid calls: real answers, their speed, Hindi and the owner's voice were not checked.
+
+**Passed:**
+
+- 65 unit tests, both type checks and the build.
+- **Sessions:** saving, a force-quit and reopening, continuing (OpenAI is told what was said so far), a second session, rename, export to Downloads, delete with "Keep" first, and reading old sessions without a key.
+- **Call context and global memory:** nothing is sent while typing, both reach the next answer, a new session gets the memory but not the old context, both survive a force-quit, the export holds the context, and deleted text is gone from the file.
+- **Folders:** a pasted path, a wrong path, a typed question that matched and one that did not, a new session getting nothing from the old folders, a force-quit, removing a folder, and 400 files read in under 2 seconds. The files' text is not in `sessions.db`.
+- **Settings:** the pause slider and its limits (0.3 to 3 s), the memory box, and a made-up key (saved encrypted, not readable on disk, box empty afterwards). The pause and the memory survive a restart and a force-quit.
+- **Typing a question** in Answer and in Listen only.
+- **System audio:** English and Hindi recordings were heard and answered, and sound reached Right about 15 ms after it played. A pause of 0.3 s gave two answers for two questions with a 1 s gap, and 1.8 s gave one. Answer now answered at once with a 3 s pause and in Listen only, with no second answer later.
+- **Microphone** (a recording stood in for it): alone, Listen only, switching to Answer, both sources at once, and dictation into the context box, which keeps the sound out of the conversation while it runs.
+- **Quitting** by the × button.
+- **Focus, with real clicks beside a TextEdit note:** the context box, the folder box and the memory box keep the keyboard while TextEdit stays in front. Call context, Settings and the pause slider give it back.
+
+**Failed: a real folder drag from Finder.** Two drags made with Claude's click tool, one fast and one slow. Neither added a folder or showed an error. The drop went through Right to the Finder window behind it: the first only moved the icon inside that window, the second moved the made-up test folder on disk, into the folder under the cursor in Finder's path bar. So a drag onto Right can move the owner's folder into whatever is behind. Not checked: whether the page gets any drag event, and whether the build before the focus fix does the same (the owner saw "does nothing" there).
+
+**A macOS folder dialog would show in a screen share.** Opened from Right as a test (`dialog.showOpenDialog`), its window reports that it can be captured (sharing state 1, while Right's is 0). That is read from the window list, no capture was taken. It also pushed Right's window sideways. A macOS prompt came up at that step. Claude could not read it and did not press it, and it was gone after the test copy closed.
+
+**Hiding** was only read from the window list this time (sharing state 0 on a normal start). The full capture check with its control passed on this same build on 2026-12-23.
+
+**Notes for running the checks:**
+
+- With the pretend microphone, the recording also reaches the system audio, so the "both sources" run shows "Heard" lines that are not real.
+- A macOS prompt came up when Microphone was first pressed without the pretend microphone. Claude did not press it. Later the button was on, but macOS still reported the microphone permission as not decided, so the real microphone is not confirmed on this login. While that prompt was open, System audio would not turn on in the same copy. It worked in the next one.
+- The helpers need two changes on a login without Node.js. They are listed in `CONTEXT.md`.
+
+**Not covered:** real answers, a real call, typing and Cmd+C by hand, folders macOS protects such as Documents, and Windows. Not built yet, so not tested: session memory, screenshots, and folders for spoken questions in Answer mode.
 
 ### Folders check so far, 2026-12-23, macOS 27.2.1
 
@@ -403,6 +463,8 @@ _Added as shortcuts are taken. Note the trade-off and when to revisit._
 - [ ] Speech is told apart from noise by loudness only. Loud music or background talk can count as speech. Revisit after real calls.
 - [ ] Saved sessions are not encrypted. Anyone who can use this computer login can read them, the call context and the global memory. Exports are plain text too.
 - [ ] Until the owner edits the global memory, `.context/my-voice.md` is used in its place. Remove that from `index.ts` once they have saved their own.
+- [ ] The focus fix is Mac only. On Windows `releaseKeyboard` does nothing and the window opens the old way, so a click on Right may still take the focus there. It needs its own way and a check on the PC.
+- [ ] Handing the keyboard back uses Electron's `win.blur()`, which on a Mac takes the window off screen and puts it back at once. The window stayed visible, on top and hidden from capture in every check, but an Electron update could change this. Run the focus and hiding checks again after any Electron update.
 
 ---
 
@@ -418,8 +480,8 @@ _Added as bugs are discovered. Move items to the changelog when fixed._
 
 Reported by the owner on 2026-12-23, on macOS. Not looked into yet.
 
-- [ ] Dropping a folder on the window does nothing. Our check passed with a drop simulated inside the app, so it did not prove that a real drag from Finder works. Pasting a path is the way around it for now.
-- [ ] Clicking on Right takes the focus away from the window the owner was using. That must not happen.
+- [ ] Dropping a folder on the window does nothing. Our check passed with a drop simulated inside the app, so it did not prove that a real drag from Finder works. Pasting a path is the way around it for now. **Confirmed with real drags on 2026-12-24, and it is worse than nothing:** the drop goes through Right to the window behind and can move the folder there (see "End-to-end check"). The owner asked on 2026-12-24 for a "Select a folder" option in the app in place of drag and drop. Not built yet.
+- [ ] Clicking on Right takes the focus away from the window the owner was using. That must not happen. Fixed on macOS on 2026-12-23 and checked with real clicks (see "Focus fix check" under Testing Strategy). Still open until the owner has tried typing and copying by hand, and on Windows.
 - [ ] Dropping a screenshot on the window does nothing. This is not built yet and belongs to step 4.
 
 ---
@@ -453,3 +515,6 @@ _Updated every session with a one-line summary of what changed._
 | 2026-12-22 | Built the first part of step 3: call context, typed or dictated, and a global memory in Settings. Added a setting for the pause that ends a question, and an Answer now button that skips it. 45 tests pass. |
 | 2026-12-23 | The owner tried call context, global memory, the pause setting and Answer now on macOS and confirmed they work. |
 | 2026-12-23 | Built the first half of folders: adding, reading and searching them, used by typed questions and by Answer now in Listen only. The owner found that a real folder drop does not work and that clicking Right takes the focus; both are in the backlog. Added a check to the test app that times how fast speech is written down. 60 tests pass. |
+| 2026-12-23 | Checked the project from the second Mac login. 60 tests, both type checks and the build pass using the Node.js inside Electron, with nothing installed. Reproduced the focus problem with real clicks: Electron's panel type does not stop a click from taking the focus. Found a way that works in a test app. No code changed. |
+| 2026-12-23 | Fixed the focus problem on macOS: Right never becomes the app in front, opens without taking the keyboard, and gives the keyboard back after every click that is not for typing or copying. Checked with real clicks in the app, with system audio and with the hiding check. Two gaps found by those checks were fixed: the title bar after a click into another app, and double-click to select. 65 tests pass. Windows is unchanged. |
+| 2026-12-24 | Tested every built feature end to end in the real app against the fake server. All pass except a real folder drag from Finder: the drop goes through Right to the window behind. A macOS folder dialog would show in a screen share. The owner asked for a "Select a folder" option in the app in place of drag and drop. No code changed. |

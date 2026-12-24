@@ -25,6 +25,7 @@ const api: RightApi = {
   renameSession: (id, name) => ipcRenderer.invoke('rename-session', id, name),
   deleteSession: (id) => ipcRenderer.invoke('delete-session', id),
   exportSession: (id) => ipcRenderer.invoke('export-session', id),
+  releaseKeyboard: () => ipcRenderer.send('release-keyboard'),
   close: () => ipcRenderer.send('close')
 }
 
